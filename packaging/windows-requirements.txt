@@ -1,0 +1,6 @@
+cryptography>=45,<50
+keyring>=25,<26
+paramiko>=3.5,<5
+Pillow>=11,<13
+pyinstaller>=6.11,<7
+pyte==0.8.2

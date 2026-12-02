@@ -1,0 +1,25 @@
+window, dialog {
+  background-color: #182128;
+  color: #e0ebef;
+}
+.brand { color: #82d8cc; font-weight: 800; font-size: 16px; letter-spacing: 2px; }
+.heading { font-size: 29px; font-weight: 700; }
+.eyebrow { color: #87d6cc; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+.muted { color: #a9bdc6; }
+.form-error { color: #ff9c9f; }
+.row-title { font-weight: 700; }
+button { border-radius: 6px; padding: 5px 9px; }
+button.primary {
+  color: #122525; background-image: none; background-color: #84d7c7;
+  border-color: #84d7c7; text-shadow: none; font-weight: 700;
+}
+button.primary:hover { background-color: #a8ece0; }
+button.tab-close { padding: 1px 5px; min-width: 12px; min-height: 12px; }
+entry, textview text { background: #10191f; color: #eff8fa; }
+list { background: #111a21; border-radius: 8px; padding: 5px; }
+row { border-radius: 5px; }
+row:selected, treeview:selected { background: #295553; color: #ffffff; }
+notebook > stack { background: #11191e; }
+notebook > header { background: #202d33; }
+notebook > header tab:checked { color: #a8ece0; }
+.lock-card { padding: 24px; border-radius: 12px; background: #202d33; }

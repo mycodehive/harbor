@@ -4,11 +4,12 @@ import posixpath
 import stat
 import tempfile
 import threading
+import uuid
 
 from remote_editor import RemoteEditor
 from remote_text import RemoteText
 from transport import open_sftp
-from ui import Gtk, GLib, box, button, choose, fields, label, margins, notice, scroll
+from ui import Gdk, Gtk, GLib, box, button, choose, fields, label, margins, notice, scroll
 
 
 class FileBrowser:
@@ -17,6 +18,7 @@ class FileBrowser:
         self.closed = threading.Event()
         self.client = self.transport = None
         self.cwd = "."
+        self.pending_item = None
         self.page = margins(box(True, 12), 18)
         bar = box()
         self.path = Gtk.Entry(text=".", placeholder_text="원격 경로")
@@ -38,6 +40,7 @@ class FileBrowser:
             column = Gtk.TreeViewColumn(name, Gtk.CellRendererText(), text=index)
             column.set_expand(index == 0)
             self.listing.append_column(column)
+        self.listing.connect("button-press-event", self.context_menu)
         self.listing.connect("row-activated", self.activate)
         self.listing.connect("row-expanded", self.expand)
         self.page.pack_start(scroll(self.listing), True, True, 0)
@@ -169,6 +172,123 @@ class FileBrowser:
     def selected(self):
         model, row = self.listing.get_selection().get_selected()
         return (model[row][4], model[row][3]) if row else ("", 0)
+
+    def context_menu(self, view, event):
+        if event.button != 3 or event.window != view.get_bin_window():
+            return False
+        hit = view.get_path_at_pos(int(event.x), int(event.y))
+        if hit:
+            view.set_cursor(hit[0])
+        else:
+            view.get_selection().unselect_all()
+        path, _ = self.selected()
+        menu = Gtk.Menu()
+        for caption, enabled, action in (
+            ("복사", bool(path), lambda: self.queue_item(path, move=False)),
+            ("붙여넣기", self.pending_item is not None,
+             lambda: self.paste_item(self.selected_directory())),
+            ("이동", bool(path), lambda: self.queue_item(path, move=True)),
+            ("경로 복사", bool(path), lambda: self.copy_path(path)),
+        ):
+            item = Gtk.MenuItem(label=caption)
+            item.set_sensitive(enabled)
+            item.connect("activate", lambda _, callback=action: callback())
+            menu.append(item)
+        menu.connect("selection-done", lambda widget: widget.destroy())
+        menu.show_all()
+        menu.popup_at_pointer(event)
+        return True
+
+    def queue_item(self, path, move):
+        self.pending_item = path, move
+        verb = "이동" if move else "복사"
+        self.status.set_text(f"{verb}할 항목 · {path}\n대상 폴더에서 붙여넣기를 선택하세요.")
+
+    def copy_path(self, path):
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(path, -1)
+        self.status.set_text(f"경로 복사 완료 · {path}")
+
+    def paste_item(self, directory):
+        source, move = self.pending_item
+        verb = "이동" if move else "복사"
+
+        def work():
+            folder = self.client.normalize(directory)
+            destination = posixpath.join(folder, posixpath.basename(source))
+            if destination == source:
+                raise ValueError("다른 대상 폴더를 선택하세요.")
+            source_mode = self.client.lstat(source).st_mode or 0
+            if stat.S_ISDIR(source_mode):
+                original = self.client.normalize(source)
+                if posixpath.commonpath((original, destination)) == original:
+                    raise ValueError("폴더 자체 또는 그 하위 폴더에 붙여넣을 수 없습니다.")
+            try:
+                self.client.lstat(destination)
+            except FileNotFoundError:
+                pass
+            else:
+                raise FileExistsError(f"대상에 같은 이름이 있습니다 · {destination}")
+            if move:
+                self.client.rename(source, destination)
+            else:
+                self.copy_remote(source, destination)
+            return folder, destination
+
+        def completed(result):
+            folder, destination = result
+            if move:
+                self.pending_item = None
+
+            def show(listing):
+                self.show_dir(listing)
+                self.status.set_text(f"{verb} 완료 · {destination}")
+
+            self.run("대상 폴더 읽는 중…", lambda: self.read_dir(folder), show,
+                     lambda error: self.status.set_text(f"{verb} 완료 · {destination}\n목록을 불러오지 못했습니다: {error}"))
+
+        self.run(f"{verb} 중…", work, completed)
+
+    def copy_remote(self, source, destination):
+        # Stage the new item on the remote server and use a non-overwriting rename.
+        stage = posixpath.join(posixpath.dirname(destination), f".harbor-copy-{uuid.uuid4().hex}")
+        self.client.mkdir(stage, mode=0o700)
+        created = [(stage, self.client.rmdir)]
+        staged_item = posixpath.join(stage, "item")
+
+        def copy_entry(original, target):
+            if self.closed.is_set():
+                raise InterruptedError
+            mode = self.client.lstat(original).st_mode or 0
+            if stat.S_ISDIR(mode):
+                self.client.mkdir(target, mode=0o700)
+                created.append((target, self.client.rmdir))
+                for name in self.client.listdir(original):
+                    if name and name not in (".", "..") and "/" not in name:
+                        copy_entry(posixpath.join(original, name), posixpath.join(target, name))
+            elif stat.S_ISLNK(mode):
+                self.client.symlink(self.client.readlink(original), target)
+                created.append((target, self.client.remove))
+            elif stat.S_ISREG(mode):
+                with self.client.open(original, "rb") as incoming, self.client.open(target, "wx") as outgoing:
+                    created.append((target, self.client.remove))
+                    outgoing.chmod(0o600)
+                    while chunk := incoming.read(128 * 1024):
+                        if self.closed.is_set():
+                            raise InterruptedError
+                        outgoing.write(chunk)
+            else:
+                raise ValueError(f"일반 파일, 폴더 또는 심볼릭 링크만 복사할 수 있습니다 · {original}")
+
+        try:
+            copy_entry(source, staged_item)
+            self.client.rename(staged_item, destination)
+            del created[1:]
+        finally:
+            for path, remove in reversed(created):
+                try:
+                    remove(path)
+                except OSError:
+                    pass
 
     def selected_directory(self):
         remote, mode = self.selected()

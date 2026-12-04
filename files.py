@@ -4,20 +4,22 @@ import posixpath
 import stat
 import tempfile
 import threading
-import uuid
 
 from remote_editor import RemoteEditor
 from remote_text import RemoteText
+from remote_transfer import paste_remote
 from transport import open_sftp
 from ui import Gdk, Gtk, GLib, box, button, choose, fields, label, margins, notice, scroll
 
 
 class FileBrowser:
-    def __init__(self, window, host, secret, retry_password=None):
+    def __init__(self, window, host, secret, retry_password=None, initial_path='.', remember_path=None):
         self.window, self.host = window, host
         self.closed = threading.Event()
         self.client = self.transport = None
+        self.busy = False
         self.cwd = "."
+        self.initial_path, self.remember_path = initial_path, remember_path
         self.pending_item = None
         self.page = margins(box(True, 12), 18)
         bar = box()
@@ -27,12 +29,13 @@ class FileBrowser:
         bar.pack_start(self.path, True, True, 0)
         bar.pack_start(button("새로고침", lambda: self.refresh(self.path.get_text())), False, False, 0)
         self.page.pack_start(bar, False, False, 0)
-        actions = box()
+        actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                              column_spacing=4, row_spacing=4, min_children_per_line=2)
         for caption, action in (
             ("편집", self.edit_selected), ("업로드", self.upload), ("다운로드", self.download), ("새 폴더", self.mkdir),
             ("이름 변경", self.rename), ("삭제", self.delete),
         ):
-            actions.pack_start(button(caption, action), False, False, 0)
+            actions.add(button(caption, action))
         self.page.pack_start(actions, False, False, 0)
         self.rows = Gtk.TreeStore(str, str, str, int, str)
         self.listing = Gtk.TreeView(model=self.rows)
@@ -57,7 +60,12 @@ class FileBrowser:
         def open_connection():
             self.client = open_sftp(self.host, secret, self.confirm_key, self.publish_transport)
             self.client.get_channel().settimeout(30)
-            return self.read_dir(".")
+            try:
+                return self.read_dir(self.initial_path)
+            except (FileNotFoundError, PermissionError):
+                if self.initial_path == ".":
+                    raise
+                return self.read_dir(".")
 
         def failed(error):
             from paramiko import AuthenticationException
@@ -96,6 +104,7 @@ class FileBrowser:
             threading.Thread(target=self.transport.close, daemon=True).start()
 
     def run(self, status, work, complete, failed=None):
+        self.busy = True
         for widget in self.controls:
             widget.set_sensitive(False)
         self.progress.set_fraction(0)
@@ -103,6 +112,7 @@ class FileBrowser:
         self.status.set_text(status)
 
         def finish(result, error):
+            self.busy = False
             if self.closed.is_set():
                 return
             for widget in self.controls:
@@ -136,6 +146,8 @@ class FileBrowser:
         self.rows.clear()
         self.add_entries(None, self.cwd, entries)
         self.status.set_text(f"{len(entries):,}개 항목")
+        if self.remember_path:
+            self.remember_path(self.cwd)
 
     def add_entries(self, parent, directory, entries):
         for entry in entries:
@@ -154,7 +166,9 @@ class FileBrowser:
         directory = self.rows[row][4]
 
         def show(result):
-            _, entries = result
+            resolved, entries = result
+            if self.remember_path:
+                self.remember_path(resolved)
             previous = self.rows.iter_n_children(row)
             self.add_entries(row, directory, entries)
             if self.rows.iter_n_children(row) == previous:
@@ -212,28 +226,6 @@ class FileBrowser:
         source, move = self.pending_item
         verb = "이동" if move else "복사"
 
-        def work():
-            folder = self.client.normalize(directory)
-            destination = posixpath.join(folder, posixpath.basename(source))
-            if destination == source:
-                raise ValueError("다른 대상 폴더를 선택하세요.")
-            source_mode = self.client.lstat(source).st_mode or 0
-            if stat.S_ISDIR(source_mode):
-                original = self.client.normalize(source)
-                if posixpath.commonpath((original, destination)) == original:
-                    raise ValueError("폴더 자체 또는 그 하위 폴더에 붙여넣을 수 없습니다.")
-            try:
-                self.client.lstat(destination)
-            except FileNotFoundError:
-                pass
-            else:
-                raise FileExistsError(f"대상에 같은 이름이 있습니다 · {destination}")
-            if move:
-                self.client.rename(source, destination)
-            else:
-                self.copy_remote(source, destination)
-            return folder, destination
-
         def completed(result):
             folder, destination = result
             if move:
@@ -246,49 +238,7 @@ class FileBrowser:
             self.run("대상 폴더 읽는 중…", lambda: self.read_dir(folder), show,
                      lambda error: self.status.set_text(f"{verb} 완료 · {destination}\n목록을 불러오지 못했습니다: {error}"))
 
-        self.run(f"{verb} 중…", work, completed)
-
-    def copy_remote(self, source, destination):
-        # Stage the new item on the remote server and use a non-overwriting rename.
-        stage = posixpath.join(posixpath.dirname(destination), f".harbor-copy-{uuid.uuid4().hex}")
-        self.client.mkdir(stage, mode=0o700)
-        created = [(stage, self.client.rmdir)]
-        staged_item = posixpath.join(stage, "item")
-
-        def copy_entry(original, target):
-            if self.closed.is_set():
-                raise InterruptedError
-            mode = self.client.lstat(original).st_mode or 0
-            if stat.S_ISDIR(mode):
-                self.client.mkdir(target, mode=0o700)
-                created.append((target, self.client.rmdir))
-                for name in self.client.listdir(original):
-                    if name and name not in (".", "..") and "/" not in name:
-                        copy_entry(posixpath.join(original, name), posixpath.join(target, name))
-            elif stat.S_ISLNK(mode):
-                self.client.symlink(self.client.readlink(original), target)
-                created.append((target, self.client.remove))
-            elif stat.S_ISREG(mode):
-                with self.client.open(original, "rb") as incoming, self.client.open(target, "wx") as outgoing:
-                    created.append((target, self.client.remove))
-                    outgoing.chmod(0o600)
-                    while chunk := incoming.read(128 * 1024):
-                        if self.closed.is_set():
-                            raise InterruptedError
-                        outgoing.write(chunk)
-            else:
-                raise ValueError(f"일반 파일, 폴더 또는 심볼릭 링크만 복사할 수 있습니다 · {original}")
-
-        try:
-            copy_entry(source, staged_item)
-            self.client.rename(staged_item, destination)
-            del created[1:]
-        finally:
-            for path, remove in reversed(created):
-                try:
-                    remove(path)
-                except OSError:
-                    pass
+        self.run(f"{verb} 중…", lambda: paste_remote(self.client, source, directory, move, self.closed.is_set), completed)
 
     def selected_directory(self):
         remote, mode = self.selected()

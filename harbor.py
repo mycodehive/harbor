@@ -1,7 +1,6 @@
 """Harbor SSH desktop application."""
 import os
 import re
-import shlex
 import signal
 import sys
 import threading
@@ -11,6 +10,7 @@ from pathlib import Path
 from cryptography.fernet import InvalidToken
 
 import credentials
+from snippets import snippet_input
 from ssh_prompt import PasswordPrompt, SOCKET_ENV
 from files import FileBrowser
 from storage import Vault
@@ -20,20 +20,12 @@ from ui import Gdk, Gio, GLib, Gtk, Pango, Vte, box, button, fields, label, marg
 ROOT = Path(__file__).resolve().parent
 
 
-def snippet_input(command):
-    # A multiline snippet must reach the shell as a single editable input line.
-    # Literal newlines can submit commands and a tab can trigger shell completion.
-    if any(char in command for char in "\r\n\t"):
-        escaped = command.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
-        return 'eval "$(printf %b ' + shlex.quote(escaped) + ')"'
-    return command
-
-
 class TerminalSession:
     def __init__(self, window, host, vault, show_files=None, password=None):
         self.window, self.pid, self.closed = window, None, False
         self.vault = vault
         self.prompt = None
+        self.file_browser = None
         self.cancellable = Gio.Cancellable()
         self.page = box(True, 0)
         toolbar = margins(box(), 10)
@@ -41,14 +33,17 @@ class TerminalSession:
         toolbar.pack_start(self.status, True, True, 0)
         self.terminal = Vte.Terminal()
         if show_files:
-            toolbar.pack_start(button("원격 파일", show_files, "primary"), False, False, 0)
+            self.files_button = button("원격 파일", lambda: self.toggle_files(show_files), "primary")
+            toolbar.pack_start(self.files_button, False, False, 0)
         for caption, action in (
             ("검색", self.search), ("복사", self.copy), ("붙여넣기", self.terminal.paste_clipboard),
             ("글자 −", lambda: self.zoom(-0.1)), ("글자 +", lambda: self.zoom(0.1)),
         ):
             toolbar.pack_start(button(caption, action), False, False, 0)
         self.page.pack_start(toolbar, False, False, 0)
-        self.page.pack_start(scroll(self.terminal), True, True, 0)
+        self.split = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, wide_handle=True)
+        self.split.pack1(scroll(self.terminal), resize=True, shrink=True)
+        self.page.pack_start(self.split, True, True, 0)
         self.terminal.set_font(Pango.FontDescription("Monospace 11"))
         self.terminal.set_font_scale(self.vault.data.get("terminal_font_scale", 1.0))
         self.terminal.set_scrollback_lines(15000)
@@ -78,6 +73,28 @@ class TerminalSession:
         self.terminal.spawn_async(Vte.PtyFlags.DEFAULT, str(Path.home()), ssh_command(host),
                                   env, GLib.SpawnFlags.DEFAULT, None, None, 12000,
                                   self.cancellable, self.spawned, None)
+
+    def toggle_files(self, create):
+        browser = self.file_browser
+        if browser and not browser.page.get_visible() and not browser.busy and browser.client is None:
+            browser.close()
+            self.split.remove(browser.page)
+            self.file_browser = browser = None
+        if browser is None:
+            browser = create()
+            if browser is None:
+                return
+            self.file_browser = browser
+            self.split.pack2(browser.page, resize=False, shrink=False)
+            browser.page.set_size_request(290, -1)
+            self.split.set_position(max(170, self.split.get_allocated_width() - 380))
+            browser.page.show_all()
+            browser.page.set_no_show_all(True)
+        elif browser.page.get_visible():
+            browser.page.hide()
+        else:
+            browser.page.show()
+        self.files_button.set_label("파일 패널 닫기" if browser.page.get_visible() else "원격 파일")
 
     def askpass(self, mode, prompt, stopped):
         finished = threading.Event()
@@ -130,6 +147,8 @@ class TerminalSession:
                 pass
 
     def close(self):
+        if self.file_browser:
+            self.file_browser.close()
         self.stop_prompt()
         self.closed = True
         self.cancellable.cancel()
@@ -426,6 +445,8 @@ class Harbor(Gtk.Application):
                 self.connect_host(host, False)
                 return
             same_login = all(host[field] == item.get(field) for field in ("address", "port", "user"))
+            if same_login and item.get("last_remote_folder"):
+                host["last_remote_folder"] = item["last_remote_folder"]
             new_ref = old_ref if auth == "password" and same_login and not remove_password else None
             if password:
                 new_ref = uuid.uuid4().hex
@@ -517,6 +538,42 @@ class Harbor(Gtk.Application):
         if host:
             self.connect_host(host, sftp)
 
+    def make_file_browser(self, host):
+        secret = self.saved_password(host)
+        prompt = "서버 비밀번호" if host["auth"] == "password" else "키 암호 · 암호가 없으면 비워두기"
+        def enter_password(retry=False):
+            title = "저장된 비밀번호 인증 실패 · 다시 입력" if retry else f'SFTP · {host["name"]}'
+            result = fields(self.window, title, [(prompt, "", "secret")])
+            return result[0] if result else None
+
+        retry_password = (lambda: enter_password(retry=True)) if secret is not None else None
+        if secret is None:
+            secret = enter_password()
+            if secret is None:
+                return
+        profile = next((item for item in self.vault.data["hosts"]
+                        if all(item[key] == host[key] for key in ("id", "address", "port", "user"))), None)
+        initial = profile.get("last_remote_folder", ".") if profile else "."
+
+        def remember(path):
+            if profile is None or self.vault.data is None:
+                return
+            current = next((item for item in self.vault.data["hosts"]
+                            if all(item[key] == host[key] for key in ("id", "address", "port", "user"))), None)
+            if current is None or current.get("last_remote_folder") == path:
+                return
+            previous = current.get("last_remote_folder")
+            current["last_remote_folder"] = path
+            try:
+                self.vault.save()
+            except OSError:
+                if previous is None:
+                    current.pop("last_remote_folder")
+                else:
+                    current["last_remote_folder"] = previous
+
+        return FileBrowser(self.window, host, secret, retry_password, initial, remember)
+
     def connect_host(self, host, sftp):
         if host["auth"] == "key" and not Path(host["key"]).is_file():
             notice(self.window, "개인 키를 열 수 없습니다", host["key"])
@@ -528,23 +585,13 @@ class Harbor(Gtk.Application):
                                 for key in ("id", "address", "port", "user", "auth", "key"))):
                     self.tabs.set_current_page(self.tabs.page_num(page))
                     return
-            secret = self.saved_password(host)
-            prompt = "서버 비밀번호" if host["auth"] == "password" else "키 암호 · 암호가 없으면 비워두기"
-            def enter_password(retry=False):
-                title = "저장된 비밀번호 인증 실패 · 다시 입력" if retry else f'SFTP · {host["name"]}'
-                result = fields(self.window, title, [(prompt, "", "secret")])
-                return result[0] if result else None
-
-            retry_password = (lambda: enter_password(retry=True)) if secret is not None else None
-            if secret is None:
-                secret = enter_password()
-                if secret is None:
-                    return
-            session = FileBrowser(self.window, host, secret, retry_password)
+            session = self.make_file_browser(host)
+            if session is None:
+                return
         else:
             secret = self.saved_password(host)
             try:
-                session = TerminalSession(self.window, host, self.vault, lambda: self.connect_host(host, True), secret)
+                session = TerminalSession(self.window, host, self.vault, lambda: self.make_file_browser(host), secret)
             except OSError as error:
                 notice(self.window, "SSH 인증 시작 실패", error)
                 return

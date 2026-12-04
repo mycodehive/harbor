@@ -19,6 +19,8 @@ from cryptography.fernet import InvalidToken
 from keyring.backends.Windows import WinVaultKeyring
 
 from remote_text import RemoteText
+from remote_transfer import paste_remote
+from snippets import snippet_input
 from storage import Vault
 from transport import open_sftp, open_ssh_transport, validate_host
 
@@ -56,12 +58,28 @@ class Harbor:
             ttk.Button(header, text=name, command=callback).pack(side="left", padx=4)
         split = ttk.Panedwindow(root, orient="horizontal")
         split.pack(fill="both", expand=True)
-        self.hosts = tk.Listbox(split, width=29, exportselection=False)
+        sidebar = ttk.Notebook(split)
+        hosts_tab = ttk.Frame(sidebar)
+        sidebar.add(hosts_tab, text="호스트")
+        snippets_tab = ttk.Frame(sidebar)
+        sidebar.add(snippets_tab, text="스니펫")
+        self.snippets = tk.Listbox(snippets_tab, width=29, exportselection=False)
+        self.snippets.pack(fill="both", expand=True)
+        self.snippets.bind("<ButtonRelease-1>", self.use_snippet)
+        self.snippets.bind("<Return>", self.use_snippet)
+        actions = ttk.Frame(snippets_tab, padding=4)
+        actions.pack(fill="x")
+        for name, callback in (("추가", self.edit_snippet), ("편집", lambda: self.edit_snippet(self.selected_snippet())),
+                               ("삭제", self.delete_snippet)):
+            ttk.Button(actions, text=name, command=callback, width=5).pack(side="left", expand=True)
+        self.hosts = tk.Listbox(hosts_tab, width=29, exportselection=False)
         self.hosts.bind("<Double-1>", lambda _: self.ssh())
-        split.add(self.hosts, weight=0)
+        self.hosts.pack(fill="both", expand=True)
+        split.add(sidebar, weight=0)
         self.tabs = ttk.Notebook(split)
         split.add(self.tabs, weight=1)
         self.refresh()
+        self.refresh_snippets()
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(50, self.poll)
 
@@ -98,6 +116,79 @@ class Harbor:
         self.hosts.delete(0, "end")
         for host in self.vault.data["hosts"]:
             self.hosts.insert("end", f'{host["name"]}  ·  {host["user"]}@{host["address"]}')
+
+    def refresh_snippets(self):
+        self.snippets.delete(0, "end")
+        for snippet in self.vault.data["snippets"]:
+            self.snippets.insert("end", snippet["name"])
+
+    def selected_snippet(self):
+        rows = self.snippets.curselection()
+        return self.vault.data["snippets"][rows[0]] if rows else None
+
+    def change_snippets(self, previous, item):
+        old = self.vault.data["snippets"]
+        records = [snippet for snippet in old if previous is None or snippet["id"] != previous["id"]]
+        if item:
+            records.append(item)
+        self.vault.data["snippets"] = records
+        try:
+            self.vault.save()
+        except OSError as error:
+            self.vault.data["snippets"] = old
+            self.error(str(error))
+            return False
+        self.refresh_snippets()
+        return True
+
+    def edit_snippet(self, previous=None):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("명령 스니펫")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        name = ttk.Entry(dialog, width=52)
+        name.pack(fill="x", padx=12, pady=8)
+        command = tk.Text(dialog, width=52, height=8)
+        command.pack(fill="both", expand=True, padx=12)
+        if previous:
+            name.insert(0, previous["name"])
+            command.insert("1.0", previous["command"])
+
+        def save():
+            title = name.get().strip()
+            script = command.get("1.0", "end-1c").strip()
+            if not title or not script or any(ord(char) < 32 and char not in "\n\t" for char in script):
+                messagebox.showerror("스니펫 설정", "이름과 명령을 입력하세요.", parent=dialog)
+                return
+            item = {"id": previous["id"] if previous else uuid4().hex, "name": title, "command": script}
+            if self.change_snippets(previous, item):
+                dialog.destroy()
+
+        ttk.Button(dialog, text="저장", command=save).pack(pady=8)
+        name.focus_set()
+
+    def delete_snippet(self):
+        item = self.selected_snippet()
+        if item and messagebox.askyesno("스니펫 삭제", item["name"], parent=self.root):
+            self.change_snippets(item, None)
+
+    def use_snippet(self, event):
+        if event.num == 1:
+            row = self.snippets.bbox(self.snippets.nearest(event.y))
+            if not row or not row[1] <= event.y < row[1] + row[3]:
+                return
+        item = self.selected_snippet()
+        if item is None:
+            return
+        active = self.tabs.select()
+        terminal = self.sessions.get(self.tabs.nametowidget(active)) if active else None
+        if terminal and terminal.channel and not terminal.channel.closed:
+            terminal.send(snippet_input(item["command"]))
+            terminal.view.focus_set()
+        else:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(item["command"])
+        return "break"
 
     def edit(self, previous=None):
         old = previous or {}
@@ -327,14 +418,15 @@ class Terminal:
             self.screen.dirty.clear()
         self.page.after(45, self.render)
 
+    def send(self, text):
+        if self.channel and text:
+            try:
+                self.channel.sendall(text.encode("utf-8"))
+            except OSError:
+                self.fail("연결 종료")
+
     def key(self, event):
-        if self.channel:
-            data = self.SPECIAL.get(event.keysym, event.char)
-            if data:
-                try:
-                    self.channel.sendall(data.encode())
-                except OSError:
-                    self.fail("연결 종료")
+        self.send(self.SPECIAL.get(event.keysym, event.char))
         return "break"
 
     def paste(self, _):
@@ -367,6 +459,8 @@ class FileWindow:
         self.client = None
         self.closed = False
         self.busy = False
+        self.pending_item = None
+        self.cwd = "."
         self.window = tk.Toplevel(app.root)
         self.window.title(f'SFTP · {host["name"]}')
         self.window.geometry("890x620")
@@ -386,6 +480,8 @@ class FileWindow:
         self.tree.heading("kind", text="유형")
         self.tree.pack(fill="both", expand=True, padx=8)
         self.tree.bind("<Double-1>", self.activate)
+        self.tree.bind("<Button-3>", self.context_menu)
+        self.file_menu = tk.Menu(self.window, tearoff=False)
         self.status = ttk.Label(self.window, padding=8)
         self.status.pack(fill="x")
 
@@ -429,6 +525,7 @@ class FileWindow:
 
         def show(result):
             resolved, entries = result
+            self.cwd = resolved
             self.path.delete(0, "end")
             self.path.insert(0, resolved)
             self.tree.delete(*self.tree.get_children())
@@ -440,6 +537,51 @@ class FileWindow:
                 self.tree.insert("", "end", iid=remote, text=entry.filename, values=(kind,))
 
         self.run(read, show)
+
+    def context_menu(self, event):
+        if self.busy or not self.client:
+            return
+        path = self.tree.identify_row(event.y)
+        if path:
+            self.tree.selection_set(path)
+        else:
+            self.tree.selection_remove(*self.tree.selection())
+        destination = path if path and self.tree.set(path, "kind") == "폴더" else self.cwd
+        menu = self.file_menu
+        menu.delete(0, "end")
+        for title, enabled, action in (
+            ("복사", bool(path), lambda: self.queue_item(path, False)),
+            ("붙여넣기", self.pending_item is not None, lambda: self.paste_item(destination)),
+            ("이동", bool(path), lambda: self.queue_item(path, True)),
+            ("경로 복사", bool(path), lambda: self.copy_path(path)),
+        ):
+            menu.add_command(label=title, state="normal" if enabled else "disabled", command=action)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+        return "break"
+
+    def queue_item(self, path, move):
+        self.pending_item = path, move
+        action = "이동" if move else "복사"
+        self.status.configure(text=f"{action}할 항목 · {path}  |  대상 폴더에서 붙여넣기를 선택하세요.")
+
+    def copy_path(self, path):
+        self.window.clipboard_clear()
+        self.window.clipboard_append(path)
+        self.status.configure(text=f"경로 복사 완료 · {path}")
+
+    def paste_item(self, directory):
+        source, move = self.pending_item
+
+        def completed(result):
+            folder, _ = result
+            if move:
+                self.pending_item = None
+            self.refresh(folder)
+
+        self.run(lambda: paste_remote(self.client, source, directory, move, lambda: self.closed), completed)
 
     def activate(self, event):
         file = self.tree.identify_row(event.y)

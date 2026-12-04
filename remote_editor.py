@@ -1,6 +1,11 @@
 """GTK editor for remote text files."""
 import posixpath
 
+import gi
+
+gi.require_version("GtkSource", "4")
+from gi.repository import GtkSource
+
 from ui import Gdk, Gtk, box, button, label, margins, notice, scroll
 
 
@@ -23,6 +28,9 @@ class RemoteEditor:
         find_button = button("찾기", self.show_search)
         find_button.set_tooltip_text("찾기 (Ctrl+F)")
         bar.pack_start(find_button, False, False, 0)
+        replace_button = button("바꾸기", lambda: self.show_search(replace=True))
+        replace_button.set_tooltip_text("바꾸기 (Ctrl+H)")
+        bar.pack_start(replace_button, False, False, 0)
         self.save_button = button("서버에 저장", self.save, "primary")
         bar.pack_start(self.save_button, False, False, 0)
         root.pack_start(bar, False, False, 0)
@@ -38,8 +46,17 @@ class RemoteEditor:
         self.search_bar.pack_start(button("닫기", self.hide_search), False, False, 0)
         self.search_bar.set_no_show_all(True)
         root.pack_start(self.search_bar, False, False, 0)
-        self.editor = Gtk.TextView(monospace=True, accepts_tab=True)
-        self.buffer = self.editor.get_buffer()
+        self.replace_bar = box()
+        self.replace_entry = Gtk.Entry(placeholder_text="바꿀 문자열")
+        self.replace_bar.pack_start(self.replace_entry, True, True, 0)
+        self.replace_bar.pack_start(button("바꾸기", self.replace_current), False, False, 0)
+        self.replace_bar.pack_start(button("모두 바꾸기", self.replace_all), False, False, 0)
+        self.replace_bar.set_no_show_all(True)
+        root.pack_start(self.replace_bar, False, False, 0)
+        self.buffer = GtkSource.Buffer()
+        self.editor = GtkSource.View(buffer=self.buffer, monospace=True, accepts_tab=True, show_line_numbers=True)
+        self.search_settings = GtkSource.SearchSettings(case_sensitive=False, regex_enabled=False)
+        self.search_context = GtkSource.SearchContext(buffer=self.buffer, settings=self.search_settings, highlight=False)
         self.buffer.set_text(document.text)
         self.buffer.set_modified(False)
         self.buffer.connect("modified-changed", self.update_modified)
@@ -85,15 +102,20 @@ class RemoteEditor:
         self.browser.run("서버에 저장 중…", lambda: self.document.save(self.browser.client, text),
                          saved, lambda error: ready(None, error))
 
-    def show_search(self):
+    def show_search(self, replace=False):
         for child in self.search_bar.get_children():
             child.show_all()
         self.search_bar.show()
+        if replace:
+            for child in self.replace_bar.get_children():
+                child.show_all()
+        self.replace_bar.set_visible(replace)
         self.search_entry.grab_focus()
         self.search_entry.select_region(0, -1)
 
     def hide_search(self):
         self.search_bar.hide()
+        self.replace_bar.hide()
         self.editor.grab_focus()
 
     def find_match(self, backward=False, include_selection=False):
@@ -122,6 +144,29 @@ class RemoteEditor:
         self.buffer.select_range(*match)
         self.editor.scroll_to_mark(self.buffer.get_insert(), 0.12, False, 0, 0)
 
+    def prepare_replace(self):
+        query = self.search_entry.get_text()
+        if self.saving or not query:
+            return False
+        self.search_settings.set_search_text(query)
+        return True
+
+    def replace_current(self):
+        if not self.prepare_replace():
+            return
+        flags = Gtk.TextSearchFlags.TEXT_ONLY | Gtk.TextSearchFlags.CASE_INSENSITIVE
+        selected = self.buffer.get_selection_bounds()
+        if selected:
+            match = selected[0].forward_search(self.search_entry.get_text(), flags)
+            if match and all(left.equal(right) for left, right in zip(selected, match)):
+                self.search_context.replace(*selected, self.replace_entry.get_text(), -1)
+        self.find_match()
+
+    def replace_all(self):
+        if self.prepare_replace():
+            count = self.search_context.replace_all(self.replace_entry.get_text(), -1)
+            self.search_feedback.set_text(f"{count:,}개 바꿈" if count else "일치 항목 없음")
+
     def on_key(self, _, event):
         key = Gdk.keyval_to_lower(event.keyval)
         if event.state & Gdk.ModifierType.CONTROL_MASK:
@@ -130,6 +175,9 @@ class RemoteEditor:
                 return True
             if key == Gdk.KEY_f:
                 self.show_search()
+                return True
+            if key == Gdk.KEY_h:
+                self.show_search(replace=True)
                 return True
         if self.search_bar.get_visible():
             if key == Gdk.KEY_Escape:

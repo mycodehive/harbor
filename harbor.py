@@ -1,6 +1,7 @@
 """Harbor SSH desktop application."""
 import os
 import re
+import shlex
 import signal
 import sys
 import threading
@@ -17,6 +18,15 @@ from transport import ssh_command, validate_host
 from ui import Gdk, Gio, GLib, Gtk, Pango, Vte, box, button, fields, label, margins, notice, scroll
 
 ROOT = Path(__file__).resolve().parent
+
+
+def snippet_input(command):
+    # A multiline snippet must reach the shell as a single editable input line.
+    # Literal newlines can submit commands and a tab can trigger shell completion.
+    if any(char in command for char in "\r\n\t"):
+        escaped = command.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+        return 'eval "$(printf %b ' + shlex.quote(escaped) + ')"'
+    return command
 
 
 class TerminalSession:
@@ -262,7 +272,7 @@ class Harbor(Gtk.Application):
         nav = box(True, 8)
         toggle = box(spacing=6)
         for caption, mode, favorite in (("호스트", "hosts", False), ("즐겨찾기", "hosts", True),
-                                        ("템플릿", "snippets", False)):
+                                        ("스니펫", "snippets", False)):
             toggle.pack_start(button(caption, lambda m=mode, f=favorite: self.navigate(m, f)), True, True, 0)
         nav.pack_start(toggle, False, False, 0)
         self.filter = Gtk.SearchEntry(placeholder_text="이름, 주소, 그룹 검색")
@@ -271,7 +281,7 @@ class Harbor(Gtk.Application):
         rail.pack_start(nav, False, False, 0)
         self.section = label("", "eyebrow")
         rail.pack_start(self.section, False, False, 0)
-        self.items = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+        self.items = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, activate_on_single_click=True)
         self.items.set_placeholder(margins(label("표시할 항목이 없습니다.", "muted"), 12))
         self.items.connect("row-activated", lambda _, row: self.activate_item(row.record))
         rail.pack_start(scroll(self.items), True, True, 0)
@@ -303,8 +313,8 @@ class Harbor(Gtk.Application):
 
     def navigate(self, mode, favorite):
         self.mode, self.favorite_only = mode, favorite
-        self.section.set_text("즐겨찾기" if favorite else "저장된 호스트" if mode == "hosts" else "명령 템플릿")
-        self.add_button.set_label("+ 호스트 추가" if mode == "hosts" else "+ 템플릿 추가")
+        self.section.set_text("즐겨찾기" if favorite else "저장된 호스트" if mode == "hosts" else "명령 스니펫")
+        self.add_button.set_label("+ 호스트 추가" if mode == "hosts" else "+ 스니펫 추가")
         self.host_actions.set_visible(mode == "hosts")
         self.filter.set_placeholder_text("이름, 주소, 그룹 검색" if mode == "hosts" else "이름 또는 명령 검색")
         self.update_list()
@@ -456,14 +466,14 @@ class Harbor(Gtk.Application):
         item = original or {}
         name, command = item.get("name", ""), item.get("command", "")
         while True:
-            result = fields(self.window, "명령 템플릿", [("이름", name, "text"), ("명령", command, "multiline")])
+            result = fields(self.window, "명령 스니펫", [("이름", name, "text"), ("명령", command, "multiline")])
             if not result:
                 return
             name, command = [value.strip() for value in result]
             if name and command and not any(ord(char) < 32 and char not in "\n\t" for char in command):
                 self.replace("snippets", original, dict(id=item.get("id", uuid.uuid4().hex), name=name, command=command))
                 return
-            notice(self.window, "명령 템플릿 확인", "이름과 명령을 입력하세요. 제어 문자는 사용할 수 없습니다.")
+            notice(self.window, "명령 스니펫 확인", "이름과 명령을 입력하세요. 제어 문자는 사용할 수 없습니다.")
 
     def edit_selected(self):
         record = self.selected()
@@ -494,20 +504,13 @@ class Harbor(Gtk.Application):
             self.connect_host(record, False)
             return
         command = record["command"]
-        try:
-            page = self.tabs.get_nth_page(self.tabs.get_current_page())
-            terminal = self.sessions.get(page)
-        except TypeError:
-            terminal = None
+        page = self.tabs.get_nth_page(self.tabs.get_current_page())
+        terminal = self.sessions.get(page)
         if not isinstance(terminal, TerminalSession) or terminal.closed:
-            if notice(self.window, "템플릿을 클립보드로 복사", command, True):
-                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(command, -1)
-        elif "\n" in command or "\t" in command:
-            if notice(self.window, "여러 줄 명령을 클립보드로 복사", command, True):
-                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(command, -1)
-        elif notice(self.window, "현재 SSH 터미널에 명령 입력", command + "\n\n실행하려면 터미널에서 Enter를 누르세요.", True):
-            terminal.terminal.feed_child(command.encode())
-            terminal.terminal.grab_focus()
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(command, -1)
+            return
+        terminal.terminal.feed_child(snippet_input(command).encode("utf-8"))
+        terminal.terminal.grab_focus()
 
     def connect_selected(self, sftp):
         host = self.selected()
@@ -600,7 +603,7 @@ class Harbor(Gtk.Application):
         if password != repeated or (password and len(password) < 8) or (not protected and not password):
             notice(self.window, "비밀번호 확인", "8자 이상으로 입력하고 확인 항목을 일치시켜 주세요.")
             return
-        if not password and not notice(self.window, "앱 비밀번호 해제", "저장된 호스트와 템플릿의 암호화를 해제합니다.", True):
+        if not password and not notice(self.window, "앱 비밀번호 해제", "저장된 호스트와 스니펫의 암호화를 해제합니다.", True):
             return
         try:
             self.vault.change_password(password)

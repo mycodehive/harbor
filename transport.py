@@ -15,7 +15,7 @@ def validate_host(value):
     return bool(re.fullmatch(r"[A-Za-z0-9_:][A-Za-z0-9_.:%-]*", value))
 
 
-def ssh_command(host):
+def ssh_command(host, control_path=None):
     known_file = str(KNOWN).replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"')
     argv = [
         "/usr/bin/ssh", "-F", "/dev/null",
@@ -26,6 +26,8 @@ def ssh_command(host):
         "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
         "-p", str(host["port"]), "-l", host["user"],
     ]
+    if control_path is not None:
+        argv += ["-o", "ControlMaster=yes", "-o", f"ControlPath={control_path}"]
     if host["auth"] == "key":
         argv += ["-o", "IdentitiesOnly=yes", "-o", "PreferredAuthentications=publickey", "-i", host["key"]]
     else:

@@ -10,7 +10,7 @@ install -d "$app" "$stage/DEBIAN" "$stage/usr/bin" dist
 cc -std=c11 -Wall -Wextra -Werror -O2 launcher.c -o "$app/harbor-ssh"
 ln -s ../lib/harbor-ssh/harbor-ssh "$stage/usr/bin/harbor-ssh"
 install -m 0755 run.sh ssh_prompt.py "$app/"
-install -m 0644 credentials.py files.py harbor.py remote_editor.py remote_text.py remote_transfer.py snippets.py storage.py style.css transport.py ui.py VERSION "$app/"
+install -m 0644 batch_commands.py credentials.py files.py harbor.py remote_editor.py remote_text.py remote_transfer.py snippets.py storage.py style.css transport.py ui.py updater.py VERSION "$app/"
 install -Dm644 packaging/io.local.HarborSSH.desktop "$stage/usr/share/applications/io.local.HarborSSH.desktop"
 install -Dm644 harbor-ssh.png "$stage/usr/share/icons/hicolor/256x256/apps/harbor-ssh.png"
 install -Dm644 README.md "$stage/usr/share/doc/harbor-ssh/README.md"

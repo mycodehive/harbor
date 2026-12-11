@@ -1,4 +1,5 @@
 """Harbor's native Windows desktop entry point."""
+import ctypes
 import os
 import posixpath
 import queue
@@ -18,6 +19,7 @@ import pyte
 from cryptography.fernet import InvalidToken
 from keyring.backends.Windows import WinVaultKeyring
 
+from batch_commands import SHELL_PROMPT_NOTE, terminal_input
 from remote_text import RemoteText
 from remote_transfer import paste_remote
 from snippets import snippet_input
@@ -49,12 +51,13 @@ class Harbor:
                 messagebox.showerror("Harbor SSH", "비밀번호가 일치하지 않습니다.", parent=root)
         root.title(f"Harbor SSH {VERSION}")
         root.geometry("1100x720")
+        root.state("zoomed")
         root.iconphoto(True, tk.PhotoImage(file=ROOT / "harbor-ssh.png"))
         header = ttk.Frame(root, padding=10)
         header.pack(fill="x")
         for name, callback in (("호스트 추가", self.edit), ("편집", lambda: self.edit(self.selected())),
-                               ("삭제", self.delete), ("SSH", self.ssh), ("SFTP", self.files),
-                               ("앱 비밀번호", self.password)):
+                               ("삭제", self.delete), ("그룹 관리", self.manage_groups), ("SSH", self.ssh), ("SFTP", self.files),
+                               ("공통 명령 실행", self.batch_command), ("앱 비밀번호", self.password)):
             ttk.Button(header, text=name, command=callback).pack(side="left", padx=4)
         split = ttk.Panedwindow(root, orient="horizontal")
         split.pack(fill="both", expand=True)
@@ -72,8 +75,11 @@ class Harbor:
         for name, callback in (("추가", self.edit_snippet), ("편집", lambda: self.edit_snippet(self.selected_snippet())),
                                ("삭제", self.delete_snippet)):
             ttk.Button(actions, text=name, command=callback, width=5).pack(side="left", expand=True)
-        self.hosts = tk.Listbox(hosts_tab, width=29, exportselection=False)
-        self.hosts.bind("<Double-1>", lambda _: self.ssh())
+        self.hosts = ttk.Treeview(hosts_tab, selectmode="browse", show="tree")
+        self.hosts.column("#0", width=250)
+        self.hosts.bind("<Double-1>", self.open_host_row)
+        self.hosts.bind("<Button-3>", self.host_context_menu)
+        self.host_menu = tk.Menu(self.hosts, tearoff=False)
         self.hosts.pack(fill="both", expand=True)
         split.add(sidebar, weight=0)
         self.tabs = ttk.Notebook(split)
@@ -109,13 +115,108 @@ class Harbor:
         return answer.get()
 
     def selected(self):
-        rows = self.hosts.curselection()
-        return self.vault.data["hosts"][rows[0]] if rows else None
+        rows = self.hosts.selection()
+        return self.host_rows.get(rows[0]) if rows else None
+
+    def open_host_row(self, event):
+        item = self.hosts.identify_row(event.y)
+        if item in self.host_rows:
+            self.hosts.selection_set(item)
+            self.ssh()
+            return "break"
+
+    def host_context_menu(self, event):
+        row = self.hosts.identify_row(event.y)
+        if row:
+            self.hosts.selection_set(row)
+        host = self.host_rows.get(row)
+        menu = self.host_menu
+        menu.delete(0, "end")
+        menu.add_command(label="호스트 추가", command=self.edit)
+        if host:
+            favorite = "즐겨찾기 해제" if host.get("favorite") else "즐겨찾기 추가"
+            for title, action in (
+                ("호스트 편집", lambda: self.edit(host)), ("삭제", self.delete),
+                ("SSH", self.ssh), ("SFTP", self.files), (favorite, self.toggle_favorite), ("복제", self.duplicate),
+            ):
+                menu.add_command(label=title, command=action)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+        return "break"
+
+    def toggle_favorite(self):
+        host = self.selected()
+        if host:
+            self.replace_hosts([dict(item, favorite=not item.get("favorite")) if item["id"] == host["id"] else item
+                                for item in self.vault.data["hosts"]])
+
+    def duplicate(self):
+        host = self.selected()
+        if host:
+            clone = dict(host, id=uuid4().hex, name=host["name"] + " (복사본)")
+            clone.pop("credential_id", None)
+            self.replace_hosts(self.vault.data["hosts"] + [clone])
 
     def refresh(self):
-        self.hosts.delete(0, "end")
-        for host in self.vault.data["hosts"]:
-            self.hosts.insert("end", f'{host["name"]}  ·  {host["user"]}@{host["address"]}')
+        selected = self.selected() if hasattr(self, "host_rows") else None
+        self.host_rows = {}
+        self.hosts.delete(*self.hosts.get_children())
+        groups = {group: self.hosts.insert("", "end", text=group, open=True)
+                  for group in self.vault.group_names()}
+        hosts = sorted(self.vault.data["hosts"], key=lambda item: (not item.get("favorite"), item["name"].casefold()))
+        if any(not host.get("group") for host in hosts):
+            groups[""] = self.hosts.insert("", "end", text="그룹 없음", open=True)
+        for host in hosts:
+            star = "★  " if host.get("favorite") else ""
+            row = self.hosts.insert(groups[host.get("group", "")], "end",
+                                    text=f'{star}{host["name"]}  ·  {host["user"]}@{host["address"]}')
+            self.host_rows[row] = host
+            if selected and host["id"] == selected["id"]:
+                self.hosts.selection_set(row)
+
+    def manage_groups(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("그룹 관리")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        groups = tk.Listbox(dialog, width=40, height=10, exportselection=False)
+        groups.pack(fill="both", expand=True, padx=10, pady=10)
+        actions = ttk.Frame(dialog, padding=6)
+        actions.pack(fill="x")
+
+        def refresh():
+            groups.delete(0, "end")
+            for group in self.vault.group_names():
+                groups.insert("end", group)
+
+        def change(operation):
+            rows = groups.curselection()
+            if operation != "add" and not rows:
+                return
+            original = groups.get(rows[0]) if operation != "add" else None
+            name = None
+            if operation == "delete":
+                if not messagebox.askyesno("그룹 삭제", f"{original} 그룹의 호스트를 ‘그룹 없음’으로 옮깁니다.", parent=dialog):
+                    return
+            else:
+                title = "그룹 추가" if operation == "add" else "그룹 이름 변경"
+                name = simpledialog.askstring(title, "그룹 이름", initialvalue=original or "", parent=dialog)
+                if name is None:
+                    return
+            try:
+                self.vault.change_group(original, name)
+            except (ValueError, OSError) as error:
+                messagebox.showerror("그룹 저장 실패", str(error), parent=dialog)
+                return
+            self.refresh()
+            refresh()
+
+        for title, action in (("추가", "add"), ("이름 변경", "rename"), ("삭제", "delete")):
+            ttk.Button(actions, text=title, command=lambda op=action: change(op)).pack(side="left", padx=4)
+        ttk.Button(actions, text="닫기", command=dialog.destroy).pack(side="right", padx=4)
+        refresh()
 
     def refresh_snippets(self):
         self.snippets.delete(0, "end")
@@ -200,13 +301,15 @@ class Harbor:
         fields = (
             ("name", "이름", ""), ("address", "서버 주소", ""), ("port", "포트", 22),
             ("user", "사용자 ID", ""), ("auth", "인증", "password"), ("key", "개인 키 파일", ""),
-            ("password", "새 비밀번호 (입력 시 저장)", ""),
+            ("password", "새 비밀번호 (입력 시 저장)", ""), ("group", "그룹 (빈 값은 그룹 없음)", ""),
         )
         for row, (field, caption, default) in enumerate(fields):
             ttk.Label(dialog, text=caption).grid(row=row, column=0, padx=12, pady=7, sticky="w")
             value = values[field] = tk.StringVar(dialog, old.get(field, default))
             if field == "auth":
                 widget = ttk.Combobox(dialog, textvariable=value, values=("password", "key"), state="readonly")
+            elif field == "group":
+                widget = ttk.Combobox(dialog, textvariable=value, values=("", *self.vault.group_names()), state="readonly")
             else:
                 widget = ttk.Entry(dialog, textvariable=value, width=40, show="*" if field == "password" else "")
             widget.grid(row=row, column=1, padx=12, pady=7, sticky="ew")
@@ -218,7 +321,7 @@ class Harbor:
                 ttk.Button(dialog, text="찾기", command=browse).grid(row=row, column=2, padx=8)
         forget = tk.BooleanVar(dialog)
         if old.get("credential_id"):
-            ttk.Checkbutton(dialog, text="저장된 비밀번호 삭제", variable=forget).grid(row=7, column=1, sticky="w")
+            ttk.Checkbutton(dialog, text="저장된 비밀번호 삭제", variable=forget).grid(row=8, column=1, sticky="w")
 
         def save():
             data = {field: value.get().strip() for field, value in values.items() if field != "password"}
@@ -261,7 +364,7 @@ class Harbor:
                 self.erase_credential(old_id)
             dialog.destroy()
 
-        ttk.Button(dialog, text="저장", command=save).grid(row=8, column=1, pady=12, sticky="e")
+        ttk.Button(dialog, text="저장", command=save).grid(row=9, column=1, pady=12, sticky="e")
 
     def replace_hosts(self, hosts):
         previous = self.vault.data["hosts"]
@@ -330,6 +433,36 @@ class Harbor:
             if secret is not None:
                 Terminal(self, host, secret)
 
+    def batch_command(self):
+        targets = [terminal for terminal in self.sessions.values() if terminal.can_run_command()]
+        if not targets:
+            messagebox.showinfo("공통 명령 실행", "연결된 SSH 터미널이 없습니다.", parent=self.root)
+            return
+        command = simpledialog.askstring("공통 명령 실행", SHELL_PROMPT_NOTE, parent=self.root)
+        if not command or not command.strip():
+            return
+        command = command.strip()
+        try:
+            payload = terminal_input(command)
+        except ValueError as error:
+            self.error(str(error))
+            return
+        targets = [terminal for terminal in targets if terminal.can_run_command()]
+        if not targets:
+            self.error("대상 SSH 연결이 종료되었습니다.")
+            return
+        for terminal in targets:
+            if command == "clear":
+                terminal.clear_display()
+            else:
+                terminal.send(payload)
+        active_page = self.tabs.select()
+        active = self.sessions.get(self.tabs.nametowidget(active_page)) if active_page else None
+        if active not in targets:
+            active = targets[0]
+            self.tabs.select(active.page)
+        active.view.focus_set()
+
     def files(self, host=None, transport=None):
         host = host or self.selected()
         if host:
@@ -350,6 +483,7 @@ class Terminal:
 
     def __init__(self, app, host, secret):
         self.app, self.host = app, host
+        self.host_name = host.get("name") or host.get("address", "SSH")
         self.transport = self.channel = None
         self.closed = threading.Event()
         self.page = ttk.Frame(app.tabs)
@@ -358,16 +492,28 @@ class Terminal:
         app.sessions[self.page] = self
         toolbar = ttk.Frame(self.page, padding=5)
         toolbar.pack(fill="x")
-        self.status = ttk.Label(toolbar, text="연결 중…")
+        self.status = ttk.Label(toolbar, text=f"{self.host_name} · 연결 중…")
         self.status.pack(side="left", padx=5)
         ttk.Button(toolbar, text="원격 파일", command=self.files).pack(side="left")
         ttk.Button(toolbar, text="닫기", command=self.close).pack(side="right")
+        self.scale = self.app.vault.data.get("terminal_font_scale", 1.0)
         self.view = tk.Text(self.page, bg="#11191e", fg="#e2eeef", insertbackground="white", wrap="none",
-                            font=("Consolas", 12), state="disabled")
+                            font=("Consolas", round(12 * self.scale)), state="disabled")
         self.view.pack(fill="both", expand=True)
         self.view.bind("<Key>", self.key)
         self.view.bind("<Control-Shift-V>", self.paste)
-        self.view.bind("<Control-Shift-C>", lambda _: self.view.event_generate("<<Copy>>") or "break")
+        self.view.bind("<Control-Shift-C>", self.copy)
+        self.view.bind("<MouseWheel>", self.scroll)
+        self.view.bind("<Button-3>", self.context_menu)
+        self.menu = tk.Menu(self.view, tearoff=False)
+        self.menu.add_command(label="복사", command=self.copy)
+        self.menu.add_command(label="붙여넣기", command=self.paste)
+        self.menu.add_command(label="전체 선택", command=self.select_all)
+        self.menu.add_separator()
+        self.menu.add_command(label="글자 크기 늘리기", command=lambda: self.zoom(0.1))
+        self.menu.add_command(label="글자 크기 줄이기", command=lambda: self.zoom(-0.1))
+        self.menu.add_command(label="글자 크기 초기화", command=lambda: self.zoom(None))
+        self.scroll_delta = 0
         self.screen = pyte.Screen(115, 36)
         self.stream = pyte.ByteStream(self.screen)
         app.task(lambda: open_ssh_transport(host, secret, app.confirm_key, self.publish), self.ready, self.fail)
@@ -393,7 +539,7 @@ class Terminal:
             channel.close()
             return
         self.channel = channel
-        self.status.configure(text="SSH 연결됨")
+        self.status.configure(text=self.host_name)
         self.view.focus_set()
         def receive():
             try:
@@ -418,6 +564,17 @@ class Terminal:
             self.screen.dirty.clear()
         self.page.after(45, self.render)
 
+    def can_run_command(self):
+        return bool(self.channel and not self.channel.closed and self.transport and self.transport.is_authenticated())
+
+    def clear_display(self):
+        line = self.screen.buffer.get(self.screen.cursor.y)
+        self.screen.buffer.clear()
+        if line is not None:
+            self.screen.buffer[0] = line
+        self.screen.cursor.y = 0
+        self.screen.dirty.update(range(self.screen.lines))
+
     def send(self, text):
         if self.channel and text:
             try:
@@ -429,7 +586,51 @@ class Terminal:
         self.send(self.SPECIAL.get(event.keysym, event.char))
         return "break"
 
-    def paste(self, _):
+    def zoom(self, step):
+        data = self.app.vault.data
+        previous = data.get("terminal_font_scale", 1.0)
+        # Step from this tab's currently displayed size, even when another tab was resized.
+        current = self.scale
+        scale = 1.0 if step is None else max(0.6, min(2.5, round(current + step, 1)))
+        if scale != current:
+            data["terminal_font_scale"] = scale
+            try:
+                self.app.vault.save()
+            except OSError as error:
+                data["terminal_font_scale"] = previous
+                self.app.error(str(error))
+            self.scale = scale
+            self.view.configure(font=("Consolas", round(12 * scale)))
+        self.view.focus_set()
+
+    def scroll(self, event):
+        if not ctypes.windll.user32.GetAsyncKeyState(0xA2) & 0x8000:  # VK_LCONTROL
+            self.scroll_delta = 0
+            return
+        self.scroll_delta += event.delta
+        ticks = int(self.scroll_delta / 120)
+        if ticks:
+            self.scroll_delta -= ticks * 120
+            self.zoom(0.1 * ticks)
+        return "break"
+
+    def copy(self, _=None):
+        self.view.event_generate("<<Copy>>")
+        return "break"
+
+    def select_all(self):
+        self.view.tag_add("sel", "1.0", "end-1c")
+
+    def context_menu(self, event):
+        self.menu.entryconfigure("복사", state="normal" if self.view.tag_ranges("sel") else "disabled")
+        self.menu.entryconfigure("붙여넣기", state="normal" if self.channel and not self.channel.closed else "disabled")
+        try:
+            self.menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.menu.grab_release()
+        return "break"
+
+    def paste(self, _=None):
         if self.channel:
             try:
                 text = self.view.clipboard_get()
@@ -445,7 +646,7 @@ class Terminal:
 
     def fail(self, message):
         if not self.closed.is_set():
-            self.status.configure(text=message)
+            self.status.configure(text=f"{self.host_name} · {message}")
 
     def close(self):
         self.closed.set()

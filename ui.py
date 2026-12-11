@@ -49,13 +49,22 @@ def notice(parent, title, body, confirm=False):
     return result == Gtk.ResponseType.OK
 
 
-def fields(parent, title, definitions):
+def fields(parent, title, definitions, *, description=None):
     dialog = Gtk.Dialog(title=title, transient_for=parent, modal=True)
     dialog.set_default_size(500, -1)
     dialog.add_buttons("취소", Gtk.ResponseType.CANCEL, "확인", Gtk.ResponseType.OK)
     dialog.set_default_response(Gtk.ResponseType.OK)
     grid = Gtk.Grid(column_spacing=15, row_spacing=12)
-    dialog.get_content_area().add(margins(grid, 18))
+    if description:
+        content = margins(box(True, 12), 18)
+        intro = label(description, "muted")
+        intro.set_line_wrap(True)
+        intro.set_max_width_chars(52)
+        content.pack_start(intro, False, False, 0)
+        content.pack_start(grid, True, True, 0)
+        dialog.get_content_area().add(content)
+    else:
+        dialog.get_content_area().add(margins(grid, 18))
     inputs = []
     for row, (caption, value, kind) in enumerate(definitions):
         grid.attach(label(caption), 0, row, 1, 1)

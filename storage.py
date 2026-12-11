@@ -78,3 +78,34 @@ class Vault:
 
     def lock(self):
         self.data = self.cipher = self.salt = None
+
+    def group_names(self):
+        names = set(self.data.get("groups", ()))
+        names.update(host.get("group", "") for host in self.data["hosts"])
+        return sorted(names - {""}, key=lambda name: (name.casefold(), name))
+
+    def change_group(self, original=None, name=None):
+        """Update the group list and affected host profiles in one vault write."""
+        names = self.group_names()
+        if original is not None and original not in names:
+            raise ValueError("그룹을 찾을 수 없습니다.")
+        if name is not None:
+            name = name.strip()
+            if not name or any(ord(char) < 32 for char in name):
+                raise ValueError("그룹 이름을 입력하세요.")
+            if any(existing != original and existing.casefold() == name.casefold() for existing in names):
+                raise ValueError("이미 같은 이름의 그룹이 있습니다.")
+        if original is None and name is None:
+            return
+        before = self.data
+        groups = [group for group in names if group != original]
+        if name is not None:
+            groups.append(name)
+        hosts = [dict(host, group=name or "") if original is not None and host.get("group") == original else host
+                 for host in before["hosts"]]
+        self.data = dict(before, groups=groups, hosts=hosts)
+        try:
+            self.save()
+        except OSError:
+            self.data = before
+            raise

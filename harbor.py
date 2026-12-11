@@ -36,7 +36,7 @@ class TerminalSession:
             self.files_button = button("원격 파일", lambda: self.toggle_files(show_files), "primary")
             toolbar.pack_start(self.files_button, False, False, 0)
         for caption, action in (
-            ("검색", self.search), ("복사", self.copy), ("붙여넣기", self.terminal.paste_clipboard),
+            ("검색", self.search), ("복사", self.copy), ("붙여넣기", self.paste),
             ("글자 −", lambda: self.zoom(-0.1)), ("글자 +", lambda: self.zoom(0.1)),
         ):
             toolbar.pack_start(button(caption, action), False, False, 0)
@@ -175,6 +175,10 @@ class TerminalSession:
     def copy(self):
         self.terminal.copy_clipboard_format(Vte.Format.TEXT)
 
+    def paste(self):
+        self.terminal.grab_focus()
+        self.terminal.paste_clipboard()
+
     def terminal_key(self, widget, event):
         if event.state & Gdk.ModifierType.CONTROL_MASK and event.state & Gdk.ModifierType.SHIFT_MASK:
             key = Gdk.keyval_to_lower(event.keyval)
@@ -182,7 +186,7 @@ class TerminalSession:
                 self.copy()
                 return True
             if key == Gdk.KEY_v:
-                self.terminal.paste_clipboard()
+                self.paste()
                 return True
             if key == Gdk.KEY_f:
                 self.search()

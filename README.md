@@ -2,9 +2,9 @@
 
 Linux Mint용 SSH 및 SFTP 데스크톱 클라이언트입니다. GTK 화면과 VTE 터미널을 사용합니다.
 
-## 0.1.3 설치
+## 0.1.4 설치
 
-- Linux Mint 22.x와 Ubuntu 24.04의 x86-64 시스템에서 `.deb`을 내려받고 `sudo apt install ./harbor-ssh_0.1.3_amd64.deb`를 실행합니다. 시작 메뉴에서 **Harbor SSH**를 엽니다.
+- Linux Mint 22.x와 Ubuntu 24.04의 x86-64 시스템에서 `.deb`을 내려받고 `sudo apt install ./harbor-ssh_0.1.4_amd64.deb`를 실행합니다. 시작 메뉴에서 **Harbor SSH**를 엽니다.
 - Windows 10/11 x86-64에서 ZIP을 풀고 **Harbor-SSH.exe**를 실행합니다. Windows판은 별도의 Tk 화면에서 SSH, 호스트 관리, SFTP 전송 및 원격 텍스트 편집을 제공합니다. Windows판에도 명령 스니펫과 원격 파일 우클릭 메뉴가 있습니다. VTE 터미널, 접이식 패널, 호스트별 폴더 복원 및 줄 번호·바꾸기는 Linux판에서 지원합니다.
 - Linux 소스에서 실행하려면 패키지에 명시된 시스템 의존성을 설치하고 `./run.sh`를 실행합니다. Linux 패키지는 `packaging/build-linux.sh`, Windows ZIP은 Windows PowerShell에서 `packaging/build-windows.ps1`로 빌드합니다.
 

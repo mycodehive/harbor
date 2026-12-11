@@ -344,7 +344,7 @@ class Harbor:
 
 
 class Terminal:
-    SPECIAL = {"Return": "\r", "BackSpace": "\x7f", "Tab": "\t", "Escape": "\x1b",
+    SPECIAL = {"Return": "\r", "KP_Enter": "\r", "BackSpace": "\x7f", "Tab": "\t", "Escape": "\x1b",
                "Up": "\x1b[A", "Down": "\x1b[B", "Right": "\x1b[C", "Left": "\x1b[D",
                "Home": "\x1b[H", "End": "\x1b[F", "Delete": "\x1b[3~"}
 
@@ -432,9 +432,11 @@ class Terminal:
     def paste(self, _):
         if self.channel:
             try:
-                self.channel.sendall(self.view.clipboard_get().encode())
-            except (tk.TclError, OSError):
-                pass
+                text = self.view.clipboard_get()
+            except tk.TclError:
+                return "break"
+            self.view.focus_set()
+            self.send(text)
         return "break"
 
     def files(self):

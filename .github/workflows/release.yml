@@ -35,6 +35,12 @@ jobs:
       - name: Build and smoke-test the Windows executable
         shell: pwsh
         run: packaging/build-windows.ps1
+      - name: Verify Windows notification activation and real update installation
+        shell: pwsh
+        timeout-minutes: 5
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          if ((Get-Content VERSION -Raw).Trim() -eq '0.1.6') { packaging/test-windows-update.ps1 }
       - uses: actions/upload-artifact@v4
         with:
           name: windows

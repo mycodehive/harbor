@@ -2,15 +2,21 @@
 
 Linux Mint용 SSH 및 SFTP 데스크톱 클라이언트입니다. GTK 화면과 VTE 터미널을 사용합니다.
 
-## 0.1.5 설치
+## 0.1.6 설치
 
-- Linux Mint 22.x와 Ubuntu 24.04의 x86-64 시스템에서 `.deb`을 내려받고 `sudo apt install ./harbor-ssh_0.1.5_amd64.deb`를 실행합니다. 시작 메뉴에서 **Harbor SSH**를 엽니다.
+- Linux Mint 22.x와 Ubuntu 24.04의 x86-64 시스템에서 `.deb`을 내려받고 `sudo apt install ./harbor-ssh_0.1.6_amd64.deb`를 실행합니다. 시작 메뉴에서 **Harbor SSH**를 엽니다.
 - Windows 10/11 x86-64에서 ZIP을 풀고 **Harbor-SSH.exe**를 실행합니다. Windows판은 별도의 Tk 화면에서 SSH, 호스트 관리, SFTP 전송 및 원격 텍스트 편집을 제공합니다. Windows판에도 명령 스니펫과 원격 파일 우클릭 메뉴가 있습니다. VTE 터미널, 접이식 패널, 호스트별 폴더 복원 및 줄 번호·바꾸기는 Linux판에서 지원합니다.
 - Linux 소스에서 실행하려면 패키지에 명시된 시스템 의존성을 설치하고 `./run.sh`를 실행합니다. Linux 패키지는 `packaging/build-linux.sh`, Windows ZIP은 Windows PowerShell에서 `packaging/build-windows.ps1`로 빌드합니다.
 
-## Linux 업데이트
+## 업데이트
 
 앱을 시작할 때와 실행 중 4시간마다 GitHub의 최신 안정 릴리스를 확인합니다. 새 패키지가 있으면 OS 알림의 **업데이트** 또는 왼쪽 위 **HARBOR / SSH → 업데이트 설치**를 눌러 Linux 패키지 설치 프로그램을 엽니다. 설치 후 앱을 다시 실행하면 새 버전을 사용합니다. 앱 메뉴에서 업데이트를 수동으로 확인하거나 GitHub 저장소와 릴리스 페이지를 열 수 있습니다.
+
+Windows에서도 시작 시 및 실행 중 4시간마다 확인합니다. Windows 알림의 **업데이트** 또는 앱 메뉴의 **업데이트 설치**를 누르면 ZIP을 검증한 뒤 현재 사용자 폴더에 설치합니다. 열려 있는 SSH 탭을 정리한 뒤 Harbor SSH를 다시 실행하면 설치된 새 버전이 시작됩니다. 자동 알림은 Windows 알림이 허용된 배포 실행 파일에서 제공됩니다.
+
+## 개발 원칙
+
+새 기능과 동작 변경은 Linux와 Windows 양쪽에 적용하고, 플랫폼별 동작을 각각 검증합니다.
 
 ## 연결 및 관리
 

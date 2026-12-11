@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 import threading
+import webbrowser
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -16,6 +17,8 @@ from uuid import uuid4
 import keyring
 import paramiko
 import pyte
+import updater
+import windows_update
 from cryptography.fernet import InvalidToken
 from keyring.backends.Windows import WinVaultKeyring
 
@@ -36,6 +39,11 @@ class Harbor:
         self.root = root
         self.events = queue.Queue()
         self.sessions = {}
+        self.available_update = None
+        self.checking_update = False
+        self.manual_update_check = False
+        self.installing_update = False
+        self.notified_version = None
         self.vault = Vault()
         self.keyring = WinVaultKeyring()
         keyring.set_keyring(self.keyring)
@@ -55,6 +63,7 @@ class Harbor:
         root.iconphoto(True, tk.PhotoImage(file=ROOT / "harbor-ssh.png"))
         header = ttk.Frame(root, padding=10)
         header.pack(fill="x")
+        self.build_app_menu(header)
         for name, callback in (("호스트 추가", self.edit), ("편집", lambda: self.edit(self.selected())),
                                ("삭제", self.delete), ("그룹 관리", self.manage_groups), ("SSH", self.ssh), ("SFTP", self.files),
                                ("공통 명령 실행", self.batch_command), ("앱 비밀번호", self.password)):
@@ -88,6 +97,84 @@ class Harbor:
         self.refresh_snippets()
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(50, self.poll)
+        root.after_idle(self.periodic_update)
+
+    def build_app_menu(self, parent):
+        trigger = ttk.Menubutton(parent, text="HARBOR / SSH")
+        menu = self.app_menu = tk.Menu(trigger, tearoff=False)
+        trigger.configure(menu=menu)
+        trigger.pack(side="left", padx=(0, 10))
+        menu.add_command(label="업데이트 확인", command=lambda: self.check_updates(manual=True))
+        menu.add_command(label="업데이트 설치", state="disabled", command=self.install_update)
+        menu.add_command(label="GitHub 저장소 열기", command=lambda: webbrowser.open(updater.REPOSITORY))
+        menu.add_command(label="릴리스 보기", command=lambda: webbrowser.open(updater.RELEASES))
+        menu.add_command(label="Harbor SSH 정보", command=lambda: messagebox.showinfo(
+            "Harbor SSH", f"버전 v{VERSION}", parent=self.root))
+        menu.add_separator()
+        menu.add_command(label="종료", command=self.close)
+
+    def periodic_update(self):
+        self.check_updates()
+        self.root.after(updater.UPDATE_INTERVAL_SECONDS * 1000, self.periodic_update)
+
+    def check_updates(self, manual=False):
+        self.manual_update_check |= manual
+        if self.checking_update:
+            return
+        self.checking_update = True
+        self.task(lambda: windows_update.check(VERSION), self.update_checked,
+                  lambda error: self.update_checked(None, error))
+
+    def update_checked(self, update, error=None):
+        self.checking_update = False
+        manual, self.manual_update_check = self.manual_update_check, False
+        if error:
+            if manual:
+                self.error(f"업데이트 확인 실패 · {error}")
+            return
+        self.available_update = update
+        self.app_menu.entryconfigure(1, state="normal" if update and not self.installing_update else "disabled")
+        if update is None:
+            if manual:
+                installed = windows_update.installed_version()
+                if installed and updater.version_number(installed) > updater.version_number(VERSION):
+                    text = f"v{installed}을 설치했습니다. Harbor SSH를 다시 실행하면 적용됩니다."
+                else:
+                    text = f"설치할 새 안정 버전이 없습니다. 현재 버전은 v{VERSION}입니다."
+                messagebox.showinfo("업데이트 확인", text, parent=self.root)
+            return
+        if self.notified_version != update.version and getattr(sys, "frozen", False):
+            try:
+                windows_update.notify(update, windows_update.current_executable())
+            except Exception:
+                # The in-app install action remains available if Windows disables notifications.
+                pass
+            else:
+                self.notified_version = update.version
+        if manual and messagebox.askokcancel("Harbor SSH 업데이트", f"v{update.version}으로 업데이트하시겠습니까?",
+                                             parent=self.root):
+            self.install_update()
+
+    def install_update(self):
+        if not self.available_update or self.installing_update:
+            return
+        self.installing_update = True
+        self.app_menu.entryconfigure(1, state="disabled", label="업데이트 설치 중…")
+        update = self.available_update
+
+        def finish(version, error=None):
+            self.installing_update = False
+            if not error:
+                self.available_update = None
+            self.app_menu.entryconfigure(1, state="normal" if self.available_update else "disabled",
+                                         label="업데이트 설치")
+            if error:
+                self.error(f"업데이트 설치 실패 · {error}")
+            else:
+                messagebox.showinfo("업데이트 설치", f"v{version}을 설치했습니다. 다시 실행하면 적용됩니다.",
+                                    parent=self.root)
+
+        self.task(lambda: windows_update.install(update), finish, lambda error: finish(None, error))
 
     def poll(self):
         while not self.events.empty():
@@ -895,8 +982,53 @@ class FileWindow:
         self.window.destroy()
 
 
+def install_notification(uri):
+    # Run the installer separately so the original window can keep its sessions.
+    window = tk.Tk()
+    window.title("Harbor SSH 업데이트")
+    window.resizable(False, False)
+    ttk.Label(window, text="업데이트를 다운로드하고 검증하는 중…", padding=18).pack()
+    meter = ttk.Progressbar(window, mode="indeterminate", length=280)
+    meter.pack(padx=18, pady=(0, 18))
+    meter.start(14)
+    window.protocol("WM_DELETE_WINDOW", lambda: None)
+    result = queue.Queue()
+
+    def work():
+        try:
+            result.put((windows_update.install_from_notification(VERSION, uri), None))
+        except Exception as error:
+            result.put((None, str(error) or type(error).__name__))
+
+    def complete():
+        try:
+            version, error = result.get_nowait()
+        except queue.Empty:
+            window.after(100, complete)
+            return
+        meter.stop()
+        if error:
+            messagebox.showerror("업데이트 설치 실패", error, parent=window)
+        else:
+            messagebox.showinfo("업데이트 설치", f"v{version}을 설치했습니다. Harbor SSH를 다시 실행하면 적용됩니다.",
+                                parent=window)
+        window.destroy()
+
+    threading.Thread(target=work, daemon=True).start()
+    window.after(100, complete)
+    window.mainloop()
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--self-test":
+        from winrt.windows.data.xml.dom import XmlDocument
+        from winrt.windows.ui.notifications import ToastNotification
+        from win32com.propsys import propsys
+
+        assert propsys.IID_IPropertyStore
+        document = XmlDocument()
+        document.load_xml(windows_update.notification_xml(VERSION, "0" * 48))
+        assert ToastNotification(document)
         root = tk.Tk()
         root.withdraw()
         screen = pyte.Screen(20, 3)
@@ -904,6 +1036,12 @@ def main():
         assert screen.display[0].startswith("Harbor")
         root.destroy()
         Path(sys.argv[2]).write_text(VERSION, encoding="utf-8")
+        return
+    windows_update.set_app_id()
+    if len(sys.argv) == 3 and sys.argv[1] == "--install-update":
+        install_notification(sys.argv[2])
+        return
+    if windows_update.launch_installed(VERSION):
         return
     root = tk.Tk()
     try:

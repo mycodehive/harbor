@@ -27,6 +27,7 @@ class Update:
     url: str
     sha256: str
     size: int
+    platform: str = "linux"
 
 
 def version_number(version):
@@ -36,7 +37,7 @@ def version_number(version):
     return tuple(map(int, match.groups()))
 
 
-def latest_update(current, architecture):
+def latest_update(current, architecture, platform="linux"):
     current_version = version_number(current)
     request = Request(LATEST_API, headers={"Accept": "application/vnd.github+json", "User-Agent": "Harbor-SSH"})
     try:
@@ -55,7 +56,12 @@ def latest_update(current, architecture):
     if version_number(tag) <= current_version:
         return None
     version = tag.removeprefix("v")
-    filename = f"harbor-ssh_{version}_{architecture}.deb"
+    if platform == "linux":
+        filename = f"harbor-ssh_{version}_{architecture}.deb"
+    elif platform == "windows":
+        filename = f"harbor-ssh-{version}-windows-{architecture}.zip"
+    else:
+        raise ValueError("지원하지 않는 업데이트 플랫폼입니다.")
     expected_url = f"{RELEASES}/download/{tag}/{filename}"
     for asset in release.get("assets", ()):
         if asset.get("name") != filename or asset.get("state") != "uploaded":
@@ -66,7 +72,7 @@ def latest_update(current, architecture):
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
                 or type(size) is not int or not 0 < size <= PACKAGE_LIMIT):
             raise ValueError("GitHub 패키지의 다운로드 정보 또는 체크섬이 올바르지 않습니다.")
-        return Update(version, architecture, filename, expected_url, digest.removeprefix("sha256:"), size)
+        return Update(version, architecture, filename, expected_url, digest.removeprefix("sha256:"), size, platform)
     return None
 
 
@@ -74,31 +80,34 @@ def architecture():
     return subprocess.check_output(["/usr/bin/dpkg", "--print-architecture"], text=True, timeout=5).strip()
 
 
+def fetch_package(update, destination):
+    digest = hashlib.sha256()
+    count = 0
+    request = Request(update.url, headers={"User-Agent": "Harbor-SSH"})
+    with urlopen(request, timeout=20) as response, destination.open("wb") as output:
+        origin = urlsplit(response.geturl())
+        if origin.scheme != "https" or not (origin.hostname == "github.com"
+                                             or (origin.hostname or "").endswith(".githubusercontent.com")):
+            raise ValueError("GitHub에서 제공한 패키지 주소를 확인할 수 없습니다.")
+        while chunk := response.read(128 * 1024):
+            count += len(chunk)
+            if count > update.size:
+                raise ValueError("다운로드한 패키지 크기가 릴리스 정보와 다릅니다.")
+            digest.update(chunk)
+            output.write(chunk)
+    if count != update.size or digest.hexdigest() != update.sha256:
+        raise ValueError("다운로드한 패키지의 SHA-256 검증에 실패했습니다.")
+
+
 def download(update):
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "harbor-ssh" / "updates"
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if not os.access(cache, os.W_OK):
-        raise OSError("업데이트 다운로드 폴더에 쓸 수 없습니다.")
     destination = cache / update.filename
-    digest = hashlib.sha256()
-    count = 0
-    fd, scratch = tempfile.mkstemp(prefix=".harbor-", suffix=".deb", dir=cache)
+    fd, name = tempfile.mkstemp(prefix=".harbor-", suffix=".deb", dir=cache)
+    os.close(fd)
+    scratch = Path(name)
     try:
-        with os.fdopen(fd, "wb") as output:
-            request = Request(update.url, headers={"User-Agent": "Harbor-SSH"})
-            with urlopen(request, timeout=20) as response:
-                origin = urlsplit(response.geturl())
-                if origin.scheme != "https" or not (origin.hostname == "github.com"
-                                                     or (origin.hostname or "").endswith(".githubusercontent.com")):
-                    raise ValueError("GitHub에서 제공한 패키지 주소를 확인할 수 없습니다.")
-                while chunk := response.read(128 * 1024):
-                    count += len(chunk)
-                    if count > update.size:
-                        raise ValueError("다운로드한 패키지 크기가 릴리스 정보와 다릅니다.")
-                    digest.update(chunk)
-                    output.write(chunk)
-        if count != update.size or digest.hexdigest() != update.sha256:
-            raise ValueError("다운로드한 패키지의 SHA-256 검증에 실패했습니다.")
+        fetch_package(update, scratch)
         for field, expected in (("Package", "harbor-ssh"), ("Version", update.version),
                                 ("Architecture", update.architecture)):
             actual = subprocess.check_output(["/usr/bin/dpkg-deb", "-f", scratch, field],
@@ -108,4 +117,4 @@ def download(update):
         os.replace(scratch, destination)
         return destination
     finally:
-        Path(scratch).unlink(missing_ok=True)
+        scratch.unlink(missing_ok=True)

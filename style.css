@@ -1,25 +1,70 @@
-window, dialog {
-  background-color: #182128;
-  color: #e0ebef;
+window, dialog, .background, headerbar {
+  background: @page;
+  color: @ink;
+  text-shadow: none;
 }
-.brand { color: #82d8cc; font-weight: 800; font-size: 16px; letter-spacing: 2px; }
-.heading { font-size: 29px; font-weight: 700; }
-.eyebrow { color: #87d6cc; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
-.muted { color: #a9bdc6; }
-.form-error { color: #ff9c9f; }
+label { color: inherit; text-shadow: none; }
+.heading { font-size: 23px; font-weight: 700; }
+.eyebrow { color: @muted; font-size: 13px; font-weight: 700; }
+.muted { color: @muted; }
+.form-error { color: #d75245; }
 .row-title { font-weight: 700; }
-button { border-radius: 6px; padding: 5px 9px; }
-button.primary {
-  color: #122525; background-image: none; background-color: #84d7c7;
-  border-color: #84d7c7; text-shadow: none; font-weight: 700;
+button, entry, combobox button {
+  color: @ink;
+  background: @panel;
+  border: 1px solid @line;
+  border-radius: 8px;
+  padding: 6px 10px;
+  min-height: 22px;
+  text-shadow: none;
+  box-shadow: none;
+  -gtk-icon-shadow: none;
 }
-button.primary:hover { background-color: #a8ece0; }
-button.tab-close { padding: 1px 5px; min-width: 12px; min-height: 12px; }
-entry, textview text { background: #10191f; color: #eff8fa; }
-list { background: #111a21; border-radius: 8px; padding: 5px; }
-row { border-radius: 5px; }
-row:selected, treeview:selected { background: #295553; color: #ffffff; }
-notebook > stack { background: #11191e; }
-notebook > header { background: #202d33; }
-notebook > header tab:checked { color: #a8ece0; }
-.lock-card { padding: 24px; border-radius: 12px; background: #202d33; }
+entry:focus { border-color: @accent; }
+entry placeholder, entry image { color: @muted; }
+button:hover, button:checked, combobox button:hover, button.current {
+  color: @accent;
+  background: @tint;
+  border-color: @tint;
+}
+button:disabled { color: alpha(@muted, 0.6); background: @page; }
+button.primary {
+  color: @on_accent;
+  background: @accent;
+  border-color: @accent;
+  font-weight: 700;
+}
+button.primary:hover { background: @hover; }
+button.tab-close { background: transparent; border: none; padding: 1px 5px; min-width: 12px; min-height: 12px; }
+button.tab-close:hover { background: @tint; }
+button.brand { color: @accent; font-weight: 800; font-size: 16px; border: none; padding: 6px 12px; }
+button.flat, button.brand, button.menu-action { background: transparent; border-color: transparent; }
+button.flat:hover, button.brand:hover, button.brand:checked, button.menu-action:hover { background: @tint; }
+button.menu-action { padding: 6px 12px; min-width: 190px; }
+menu, popover, .lock-card { background: @panel; color: @ink; border: 1px solid @line; border-radius: 12px; }
+popover { padding: 0; }
+menuitem { padding: 7px 12px; }
+menuitem:hover { background: @tint; color: @accent; }
+menuitem:disabled { color: @muted; }
+separator, paned > separator { background: @line; min-width: 1px; min-height: 1px; }
+paned > separator:hover { background: @accent; }
+textview, textview text, textview border, treeview, list, viewport { background: @panel; color: @ink; }
+entry selection, textview text selection { background: @accent; color: @on_accent; }
+list { border-radius: 10px; padding: 5px; }
+row { border-radius: 7px; }
+row:hover, treeview:hover { background: @page; }
+row:selected, treeview:selected { background: @tint; color: @accent; }
+row:selected .muted { color: @ink; }
+notebook, notebook > stack, notebook > header { border: none; box-shadow: none; }
+notebook > stack, notebook > header tab:checked, .appbar { color: @ink; background: @panel; }
+notebook > header { background: @page; border: none; padding-top: 6px; }
+notebook > header tab {
+  margin: 0 2px; padding: 6px 16px; border-radius: 9px 9px 0 0; color: @muted;
+  box-shadow: none; border: none;
+}
+notebook > header tab:checked { color: @accent; font-weight: bold; }
+.lock-card { padding: 28px; }
+.appbar { border-bottom: 1px solid @line; }
+.home button { padding: 9px 20px; }
+scrollbar, scrollbar trough { background: @page; }
+scrollbar slider { background: @muted; border: none; }

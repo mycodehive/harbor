@@ -1,4 +1,6 @@
 """Harbor SSH desktop application."""
+import i18n
+from i18n import tr
 import os
 import re
 import signal
@@ -12,16 +14,23 @@ from cryptography.fernet import InvalidToken
 
 import credentials
 import updater
-from batch_commands import SHELL_PROMPT_NOTE, terminal_input
+import profiles
+import themes
+from gi.repository import GObject
+from batch_commands import shell_prompt_note, terminal_input
 from snippets import snippet_input
 from ssh_prompt import PasswordPrompt, SOCKET_ENV
 from files import FileBrowser
 from storage import Vault
 from transport import ssh_command, validate_host
-from ui import Gdk, Gio, GLib, Gtk, Pango, Vte, box, button, fields, label, margins, notice, scroll
+from ui import translate_widgets, Gdk, Gio, GLib, Gtk, Pango, Vte, box, button, choose, fields, label, margins, notice, scroll
 
 ROOT = Path(__file__).resolve().parent
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+
+
+def rgb(color):
+    return tuple(int(color[i:i+2], 16) / 255 for i in (1, 3, 5))
 
 
 class TerminalSession:
@@ -39,15 +48,15 @@ class TerminalSession:
         toolbar = margins(box(), 10)
         self.status = label("", "muted")
         self.status.set_ellipsize(Pango.EllipsizeMode.END)
-        self.set_status("연결 중…")
+        self.set_status(tr("연결 중…"))
         toolbar.pack_start(self.status, True, True, 0)
         self.terminal = Vte.Terminal()
         if show_files:
-            self.files_button = button("원격 파일", lambda: self.toggle_files(show_files), "primary")
+            self.files_button = button(tr("원격 파일"), lambda: self.toggle_files(show_files), "primary")
             toolbar.pack_start(self.files_button, False, False, 0)
         for caption, action in (
-            ("검색", self.search), ("복사", self.copy), ("붙여넣기", self.paste),
-            ("글자 −", lambda: self.zoom(-0.1)), ("글자 +", lambda: self.zoom(0.1)),
+            (tr("검색"), self.search), (tr("복사"), self.copy), (tr("붙여넣기"), self.paste),
+            (tr("글자 −"), lambda: self.zoom(-0.1)), (tr("글자 +"), lambda: self.zoom(0.1)),
         ):
             toolbar.pack_start(button(caption, action), False, False, 0)
         self.page.pack_start(toolbar, False, False, 0)
@@ -58,16 +67,8 @@ class TerminalSession:
         self.terminal.set_font_scale(self.vault.data.get("terminal_font_scale", 1.0))
         self.terminal.set_scrollback_lines(15000)
         self.terminal.set_allow_hyperlink(True)
-        fg, bg = Gdk.RGBA(), Gdk.RGBA()
-        fg.parse("#dce9ed")
-        bg.parse("#11191e")
-        palette = []
-        for color in ("#24343b", "#ee777e", "#94dba4", "#e9cb80", "#7aabf5", "#d1a3ed", "#76d8d3", "#dce9ed",
-                      "#657981", "#ffa7aa", "#b8f4c6", "#ffe3a4", "#abcaff", "#eacbff", "#a3efee", "#ffffff"):
-            entry = Gdk.RGBA()
-            entry.parse(color)
-            palette.append(entry)
-        self.terminal.set_colors(fg, bg, palette)
+        app = window.get_application()
+        self.apply_theme(app.theme if isinstance(app, Harbor) else themes.current())
         self.terminal.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
         self.terminal.connect("key-press-event", self.terminal_key)
         self.terminal.connect("key-release-event", self.release_control)
@@ -91,6 +92,19 @@ class TerminalSession:
         self.terminal.spawn_async(Vte.PtyFlags.DEFAULT, str(Path.home()), ssh_command(host, self.control_path),
                                   env, GLib.SpawnFlags.DEFAULT, None, None, 12000,
                                   self.cancellable, self.spawned, None)
+
+    def apply_theme(self, theme):
+        def rgba(value):
+            color = Gdk.RGBA()
+            color.parse(value)
+            return color
+
+        dark = ("#24343b", "#ee777e", "#94dba4", "#e9cb80", "#7aabf5", "#d1a3ed", "#76d8d3", "#dce9ed",
+                "#8798ac", "#ffa7aa", "#b8f4c6", "#ffe3a4", "#abcaff", "#eacbff", "#a3efee", "#ffffff")
+        light = ("#172637", "#aa2338", "#12613c", "#835219", "#2358aa", "#813e89", "#0b616c", "#646b75",
+                 "#526079", "#bf2537", "#19754c", "#93631d", "#2966be", "#914797", "#047687", "#78828e")
+        self.terminal.set_colors(rgba(theme.ink), rgba(theme.page if theme.dark else theme.panel),
+                                 [rgba(color) for color in (dark if theme.dark else light)])
 
     def can_run_command(self):
         return not self.closed and self.control_path.is_socket()
@@ -131,7 +145,7 @@ class TerminalSession:
             browser.page.hide()
         else:
             browser.page.show()
-        self.files_button.set_label("파일 패널 닫기" if browser.page.get_visible() else "원격 파일")
+        self.files_button.set_label(tr("파일 패널 닫기") if browser.page.get_visible() else tr("원격 파일"))
 
     def askpass(self, mode, prompt, stopped):
         finished = threading.Event()
@@ -140,10 +154,10 @@ class TerminalSession:
         def ask():
             if not stopped.is_set():
                 if mode == "confirm" or "Are you sure you want to continue connecting" in prompt:
-                    approved = notice(self.window, "SSH 서버 키 확인", prompt, confirm=True)
+                    approved = notice(self.window, tr("SSH 서버 키 확인"), prompt, confirm=True)
                     answers.append("yes" if approved else None)
                 else:
-                    result = fields(self.window, "SSH 인증", [(prompt.strip(), "", "secret")])
+                    result = fields(self.window, tr("SSH 인증"), [(prompt.strip(), "", "secret")])
                     answers.append(result[0] if result else None)
             finished.set()
 
@@ -159,6 +173,7 @@ class TerminalSession:
             self.prompt = None
 
     def set_status(self, detail=None):
+        self.status_detail = detail
         text = f"{self.host_name} · {detail}" if detail else self.host_name
         self.status.set_text(text)
         self.status.set_tooltip_text(text)
@@ -167,7 +182,7 @@ class TerminalSession:
         if error:
             self.control_dir.cleanup()
             self.stop_prompt()
-            self.set_status(f"실행 오류 · {error.message}")
+            self.set_status(tr("실행 오류 · {0}", error.message))
             return
         if self.closed:
             self.terminate(pid)
@@ -180,7 +195,7 @@ class TerminalSession:
         self.stop_prompt()
         self.pid = None
         self.closed = True
-        self.set_status(f"연결 종료 · 종료 코드 {os.waitstatus_to_exitcode(status)}")
+        self.set_status(tr("연결 종료 · 종료 코드 {0}", os.waitstatus_to_exitcode(status)))
 
     @staticmethod
     def terminate(pid):
@@ -213,7 +228,7 @@ class TerminalSession:
                     data.pop("terminal_font_scale")
                 else:
                     data["terminal_font_scale"] = previous
-                notice(self.window, "글자 크기 저장 실패", error)
+                notice(self.window, tr("글자 크기 저장 실패"), error)
             self.terminal.set_font_scale(scale)
         self.terminal.grab_focus()
 
@@ -254,13 +269,13 @@ class TerminalSession:
             return False
         menu = Gtk.Menu()
         for title, action, enabled in (
-            ("복사", self.copy, self.terminal.get_has_selection()),
-            ("붙여넣기", self.paste, True),
-            ("전체 선택", self.terminal.select_all, True),
-            ("검색", self.search, True),
-            ("글자 크기 늘리기", lambda: self.zoom(0.1), True),
-            ("글자 크기 줄이기", lambda: self.zoom(-0.1), True),
-            ("글자 크기 초기화", lambda: self.zoom(1.0 - self.terminal.get_font_scale()), True),
+            (tr("복사"), self.copy, self.terminal.get_has_selection()),
+            (tr("붙여넣기"), self.paste, True),
+            (tr("전체 선택"), self.terminal.select_all, True),
+            (tr("검색"), self.search, True),
+            (tr("글자 크기 늘리기"), lambda: self.zoom(0.1), True),
+            (tr("글자 크기 줄이기"), lambda: self.zoom(-0.1), True),
+            (tr("글자 크기 초기화"), lambda: self.zoom(1.0 - self.terminal.get_font_scale()), True),
         ):
             item = Gtk.MenuItem(label=title)
             item.set_sensitive(enabled)
@@ -288,14 +303,14 @@ class TerminalSession:
         return False
 
     def search(self):
-        result = fields(self.window, "터미널 검색", [("검색어", "", "text")])
+        result = fields(self.window, tr("터미널 검색"), [(tr("검색어"), "", "text")])
         if result and result[0]:
             pattern = GLib.regex_escape_string(result[0])
             regex = Vte.Regex.new_for_search(pattern, -1, 0x00000400)
             self.terminal.search_set_regex(regex, 0)
             self.terminal.search_set_wrap_around(True)
             if not self.terminal.search_find_previous():
-                notice(self.window, "터미널 검색", "일치하는 텍스트가 없습니다.")
+                notice(self.window, tr("터미널 검색"), tr("일치하는 텍스트가 없습니다."))
 
 
 class Harbor(Gtk.Application):
@@ -321,21 +336,20 @@ class Harbor(Gtk.Application):
         self.window.set_default_size(1180, 750)
         self.window.maximize()
         self.window.connect("delete-event", self.before_close)
-        settings = Gtk.Settings.get_default()
-        settings.set_property("gtk-application-prefer-dark-theme", True)
-        css = Gtk.CssProvider()
-        css.load_from_path(str(ROOT / "style.css"))
-        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.root = box(True, 0)
         self.window.add(self.root)
         self.sessions = {}
         self.mode = "hosts"
         self.favorite_only = False
         self.vault = Vault()
+        self.apply_theme(themes.current())
         try:
             self.vault.read()
         except (OSError, ValueError) as error:
-            self.root.add(margins(label(f"저장소를 열 수 없습니다.\n{error}"), 30))
+            self.root.add(margins(label(tr("저장소를 열 수 없습니다.\n{0}", error)), 30))
             self.window.show_all()
             return
         self.render()
@@ -376,7 +390,7 @@ class Harbor(Gtk.Application):
         manual, self.manual_update_check = self.manual_update_check, False
         if error:
             if manual:
-                notice(self.window, "업데이트 확인 실패", error)
+                notice(self.window, tr("업데이트 확인 실패"), error)
             return
         self.available_update = update
         self.install_action.set_enabled(bool(update) and not self.installing_update)
@@ -385,19 +399,19 @@ class Harbor(Gtk.Application):
                 self.withdraw_notification("harbor-update")
                 self.notified_version = None
             if manual:
-                notice(self.window, "업데이트 확인", f"설치할 새 안정 버전이 없습니다. 현재 버전은 v{VERSION}입니다.")
+                notice(self.window, tr("업데이트 확인"), tr("설치할 새 안정 버전이 없습니다. 현재 버전은 v{0}입니다.", VERSION))
             return
         if self.notified_version != update.version:
-            alert = Gio.Notification.new("Harbor SSH 업데이트")
-            alert.set_body(f"v{update.version}을 설치할 수 있습니다.")
+            alert = Gio.Notification.new(tr("Harbor SSH 업데이트"))
+            alert.set_body(tr("v{0}을 설치할 수 있습니다.", update.version))
             icon = ROOT / "harbor-ssh.png"
             alert.set_icon(Gio.FileIcon.new(Gio.File.new_for_path(str(icon))) if icon.is_file()
                            else Gio.ThemedIcon.new("harbor-ssh"))
             alert.set_default_action("app.install-update")
-            alert.add_button("업데이트", "app.install-update")
+            alert.add_button(tr("업데이트"), "app.install-update")
             self.send_notification("harbor-update", alert)
             self.notified_version = update.version
-        if manual and notice(self.window, "Harbor SSH 업데이트", f"v{update.version}으로 업데이트하시겠습니까?", True):
+        if manual and notice(self.window, tr("Harbor SSH 업데이트"), tr("v{0}으로 업데이트하시겠습니까?", update.version), True):
             self.install_update()
 
     def install_update(self):
@@ -421,40 +435,262 @@ class Harbor(Gtk.Application):
         self.installing_update = False
         self.install_action.set_enabled(self.available_update is not None)
         if error:
-            notice(self.window, "업데이트 다운로드 실패", error)
+            notice(self.window, tr("업데이트 다운로드 실패"), error)
             return
         try:
             Gio.AppInfo.launch_default_for_uri(path.as_uri(), None)
         except GLib.Error as error:
-            notice(self.window, "패키지 설치 창을 열 수 없습니다", f"{error.message}\n\n{path}")
+            notice(self.window, tr("패키지 설치 창을 열 수 없습니다"), f"{error.message}\n\n{path}")
 
     def open_project_link(self, url):
         try:
             Gio.AppInfo.launch_default_for_uri(url, None)
         except GLib.Error as error:
-            notice(self.window, "링크 열기 실패", error.message)
+            notice(self.window, tr("링크 열기 실패"), error.message)
+
+    def apply_theme(self, theme):
+        self.theme = theme
+        Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", theme.dark)
+        colors = {k: v for k, v in vars(theme).items() if str(v).startswith("#")}
+        colors["on_accent"] = theme.page if theme.dark else "#ffffff"
+        definitions = "".join(f"@define-color {k} {v};\n" for k, v in colors.items())
+        self.css.load_from_data((definitions + (ROOT / "style.css").read_text()).encode())
+        for session in self.sessions.values():
+            if isinstance(session, TerminalSession):
+                session.apply_theme(theme)
+        self.root.queue_draw()
+
+    def choose_language(self):
+        dialog = Gtk.Dialog(title=i18n.title(), transient_for=self.window, modal=True)
+        choices = margins(box(True, 6), 14)
+        dialog.get_content_area().add(choices)
+        for index, (code, name) in enumerate(i18n.LANGUAGES.items()):
+            item = button(name, lambda response=index: dialog.response(response),
+                          "primary" if code == i18n.LANGUAGE else None)
+            item.set_size_request(240, -1)
+            choices.add(item)
+        dialog.show_all()
+        response = dialog.run()
+        dialog.destroy()
+        if response >= 0:
+            self.change_language(list(i18n.LANGUAGES)[response])
+
+    def change_language(self, code):
+        try:
+            i18n.save(code)
+        except OSError as error:
+            notice(self.window, tr("언어 설정을 저장하지 못했습니다."), error)
+            return
+        translate_widgets(self.root)
+        translate_widgets(self.menu_contents)
+        self.language_label.set_text(i18n.title())
+        self.home_tab.set_text(tr("홈"))
+        self.empty_label.set_text(tr("표시할 항목이 없습니다."))
+        self.refresh_group_filter()
+        self.items.invalidate_headers()
+        self.update_navigation()
+        self.refresh_home()
+        for session in self.sessions.values():
+            session.close_button.set_tooltip_text(tr("연결 닫기"))
+            if isinstance(session, TerminalSession):
+                session.set_status(i18n.current(session.status_detail))
+                browser = session.file_browser
+                if hasattr(session, "files_button"):
+                    shown = browser and browser.page.get_visible()
+                    session.files_button.set_label(tr("파일 패널 닫기") if shown else tr("원격 파일"))
+            else:
+                browser = session
+            if browser:
+                browser.translate()
+
+    def choose_theme(self):
+        dialog = Gtk.Dialog(title=tr("테마 선택"), transient_for=self.window, modal=True)
+        dialog.add_button(tr("닫기"), Gtk.ResponseType.CLOSE)
+        choices = margins(box(True, 6), 14)
+        dialog.get_content_area().add(choices)
+        for key, theme in themes.THEMES.items():
+            item = Gtk.Button()
+            item.set_size_request(270, -1)
+            row = box(spacing=12)
+            swatch = Gtk.DrawingArea()
+            swatch.set_size_request(62, 26)
+
+            def paint(widget, ctx, palette=theme):
+                for index, color in enumerate((palette.page, palette.tint, palette.accent)):
+                    ctx.set_source_rgb(*rgb(color))
+                    ctx.rectangle(index * 20, (widget.get_allocated_height() - 22) / 2, 20, 22)
+                    ctx.fill()
+
+            swatch.connect("draw", paint)
+            row.pack_start(swatch, False, False, 0)
+            row.pack_start(label(i18n.current(theme.name)), True, True, 0)
+            check = label("✓" if theme == self.theme else "")
+            row.pack_end(check, False, False, 0)
+            item.add(row)
+            item.check = check
+
+            def select(widget, selected=key):
+                try:
+                    self.apply_theme(themes.save(selected))
+                except OSError as error:
+                    notice(dialog, tr("테마 저장 실패"), error)
+                    return
+                for other in choices.get_children():
+                    other.check.set_text("✓" if other == widget else "")
+
+            item.connect("clicked", select)
+            choices.add(item)
+        dialog.show_all()
+        dialog.run()
+        dialog.destroy()
+
+    def export_profiles(self):
+        if not self.vault.data["hosts"]:
+            notice(self.window, profiles.export_text(), tr("내보낼 호스트가 없습니다."))
+            return
+        result = fields(self.window, profiles.export_text(), [
+            (tr("암호 (8자 이상)"), "", "secret"), (tr("암호 확인"), "", "secret"), (profiles.include_text(), False, "check")
+        ], description=profiles.help_text())
+        if not result:
+            return
+        password, repeat, include = result
+        try:
+            profiles.validate_password(password, repeat)
+            path = choose(self.window, profiles.export_text(), Gtk.FileChooserAction.SAVE, "Harbor.harbor")
+            if path and not Path(path).suffix:
+                path += ".harbor"
+                if Path(path).exists() and not notice(self.window, profiles.export_text(), tr("{0} 파일을 덮어쓸까요?", path), True):
+                    return
+            if path:
+                count = profiles.export_file(self.vault, path, password, repeat, credentials.lookup if include else None)
+                notice(self.window, profiles.export_text(), tr("호스트 {0}개를 암호화하여 저장했습니다.", count))
+        except (OSError, ValueError, credentials.CredentialError) as error:
+            notice(self.window, tr("내보내기 실패"), error)
+
+    def import_profiles(self):
+        path = choose(self.window, profiles.import_text(), Gtk.FileChooserAction.OPEN)
+        if not path:
+            return
+        result = fields(self.window, profiles.import_text(), [(tr("내보내기 암호"), "", "secret")])
+        if not result:
+            return
+        try:
+            groups, additions, prompt = profiles.import_plan(self.vault, profiles.read_file(path, result[0]))
+            if not additions:
+                notice(self.window, profiles.import_text(), tr("모든 호스트가 이미 등록되어 있습니다."))
+                return
+            if notice(self.window, profiles.import_text(), prompt, True):
+                profiles.merge(self.vault, groups, additions, credentials.store, credentials.clear)
+                self.refresh_group_filter("")
+                self.filter.set_text("")
+                self.navigate("hosts", False)
+        except (OSError, ValueError, credentials.CredentialError) as error:
+            notice(self.window, tr("가져오기 실패"), error)
 
     def app_menu(self):
         trigger = Gtk.MenuButton(label="HARBOR / SSH  ▾")
         trigger.get_style_context().add_class("brand")
-        menu = Gtk.Menu()
-        trigger.set_popup(menu)
-        for title, callback in (
-            ("업데이트 확인", lambda: self.check_updates(manual=True)),
-            ("업데이트 설치", None),
-            ("GitHub 저장소 열기", lambda: self.open_project_link(updater.REPOSITORY)),
-            ("릴리스 보기", lambda: self.open_project_link(updater.RELEASES)),
-            ("Harbor SSH 정보", lambda: notice(self.window, "Harbor SSH", f"버전 v{VERSION}")),
-            ("종료", self.window.close),
+        popover = Gtk.Popover.new(trigger)
+        popover.set_position(Gtk.PositionType.BOTTOM)
+        # A natural-height column keeps the last row flush even on first map.
+        actions = margins(box(True, 1), 6)
+        self.menu_contents = actions
+        popover.add(actions)
+
+        def run(callback):
+            popover.popdown()
+            callback()
+
+        for title, icon, callback in (
+            (i18n.title(), "preferences-desktop-locale-symbolic", self.choose_language),
+            (tr("테마 선택"), "applications-graphics-symbolic", self.choose_theme),
+            (profiles.export_text(), "document-save-symbolic", self.export_profiles),
+            (profiles.import_text(), "document-open-symbolic", self.import_profiles),
+            (None, None, None),
+            (tr("업데이트 확인"), "view-refresh-symbolic", lambda: self.check_updates(manual=True)),
+            (tr("업데이트 설치"), "folder-download-symbolic", self.install_update),
+            (tr("GitHub 저장소 열기"), "web-browser-symbolic", lambda: self.open_project_link(updater.REPOSITORY)),
+            (tr("릴리스 보기"), "document-open-recent-symbolic", lambda: self.open_project_link(updater.RELEASES)),
+            (tr("Harbor SSH 정보"), "help-about-symbolic", lambda: notice(self.window, "Harbor SSH", tr("버전 v{0}", VERSION))),
+            (None, None, None),
+            (tr("종료"), "application-exit-symbolic", self.window.close),
         ):
-            item = Gtk.MenuItem(label=title)
-            if callback is None:
-                item.set_action_name("app.install-update")
-            else:
-                item.connect("activate", lambda _, invoke=callback: invoke())
-            menu.append(item)
-        menu.show_all()
+            if title is None:
+                actions.pack_start(Gtk.Separator(), False, False, 3)
+                continue
+            item = Gtk.Button()
+            item.get_style_context().add_class("menu-action")
+            row = box(spacing=12)
+            row.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU), False, False, 0)
+            caption = label(title)
+            if callback == self.choose_language:
+                self.language_label = caption
+            row.pack_start(caption, True, True, 0)
+            item.add(row)
+            item.connect("clicked", lambda _, invoke=callback: run(invoke))
+            if callback == self.install_update:
+                self.install_action.bind_property("enabled", item, "sensitive", GObject.BindingFlags.SYNC_CREATE)
+            actions.pack_start(item, False, False, 0)
+        actions.show_all()
+        trigger.set_popover(popover)
         return trigger
+
+    def draw_scene(self, widget, ctx):
+        ctx.translate((widget.get_allocated_width() - 320) / 2, 0)
+        ctx.set_line_width(2)
+        ctx.set_line_cap(1)
+        for kind, color, points in themes.harbor_scene(self.theme):
+            ctx.set_source_rgb(*rgb(color))
+            if kind == "oval":
+                x, y, right, bottom = points
+                ctx.arc((x + right) / 2, (y + bottom) / 2, (right - x) / 2, 0, 6.284)
+            else:
+                ctx.move_to(*points[:2])
+                for i in range(2, len(points), 2):
+                    ctx.line_to(*points[i:i+2])
+            if kind == "line":
+                ctx.stroke()
+            else:
+                ctx.fill()
+
+    def home_page(self):
+        page = box(True, 14)
+        page.get_style_context().add_class("home")
+        page.set_halign(Gtk.Align.CENTER)
+        page.set_valign(Gtk.Align.CENTER)
+        art = Gtk.DrawingArea()
+        art.set_size_request(320, 168)
+        art.connect("draw", self.draw_scene)
+        page.add(art)
+        self.home_title = label("", "heading")
+        self.home_detail = label("", "muted")
+        for text in (self.home_title, self.home_detail):
+            text.set_xalign(0.5)
+            text.set_max_width_chars(40)
+            text.set_ellipsize(Pango.EllipsizeMode.END)
+            page.add(text)
+        actions = box(spacing=10)
+        actions.set_halign(Gtk.Align.CENTER)
+        self.home_primary = button("", lambda: self.connect_selected(False) if self.home_host() else self.edit_host(),
+                                   "primary")
+        self.home_secondary = button("", lambda: self.connect_selected(True) if self.home_host() else self.import_profiles())
+        actions.add(self.home_primary)
+        actions.add(self.home_secondary)
+        page.pack_start(actions, False, False, 8)
+        self.items.connect("row-selected", lambda *_: self.refresh_home())
+        self.refresh_home()
+        return page
+
+    def home_host(self):
+        return self.selected() if self.mode == "hosts" else None
+
+    def refresh_home(self):
+        host = self.home_host()
+        title, detail = themes.home_text(host, self.vault.data["hosts"])
+        self.home_title.set_text(title)
+        self.home_detail.set_text(detail)
+        self.home_primary.set_label(tr("SSH 연결") if host else tr("호스트 추가"))
+        self.home_secondary.set_label(tr("SFTP 열기") if host else tr("접속 정보 가져오기"))
 
     def render(self):
         for child in self.root.get_children():
@@ -471,8 +707,8 @@ class Harbor(Gtk.Application):
         card.set_size_request(360, -1)
         card.get_style_context().add_class("lock-card")
         card.pack_start(label("HARBOR / SSH", "eyebrow"), False, False, 0)
-        card.pack_start(label("작업공간 잠금 해제", "heading"), False, False, 0)
-        entry = Gtk.Entry(visibility=False, placeholder_text="앱 비밀번호")
+        card.pack_start(label(tr("작업공간 잠금 해제"), "heading"), False, False, 0)
+        entry = Gtk.Entry(visibility=False, placeholder_text=tr("앱 비밀번호"))
         error = label("", "form-error")
         error.set_no_show_all(True)
 
@@ -480,7 +716,7 @@ class Harbor(Gtk.Application):
             try:
                 self.vault.read(entry.get_text())
             except InvalidToken:
-                error.set_text("비밀번호가 일치하지 않습니다.")
+                error.set_text(tr("비밀번호가 일치하지 않습니다."))
                 error.show()
                 entry.set_text("")
                 return
@@ -491,37 +727,44 @@ class Harbor(Gtk.Application):
             self.render()
 
         entry.connect("activate", lambda _: unlock())
-        card.pack_start(label("앱 비밀번호", "muted"), False, False, 0)
+        card.pack_start(label(tr("앱 비밀번호"), "muted"), False, False, 0)
         card.pack_start(entry, False, False, 0)
-        card.pack_start(button("잠금 해제", unlock, "primary"), False, False, 0)
+        card.pack_start(button(tr("잠금 해제"), unlock, "primary"), False, False, 0)
         card.pack_start(error, False, False, 0)
         self.root.pack_start(card, True, True, 0)
         self.root.show_all()
         entry.grab_focus()
 
     def render_main(self):
-        top = margins(box(spacing=10), 12)
+        appbar = box()
+        appbar.get_style_context().add_class("appbar")
+        top = margins(box(spacing=8), 12)
+        appbar.pack_start(top, True, True, 0)
         top.pack_start(self.app_menu(), False, False, 0)
         top.pack_start(box(), True, True, 0)
-        top.pack_start(button("공통 명령 실행", self.batch_command), False, False, 0)
-        top.pack_start(button("빠른 접속", lambda: self.edit_host(quick=True)), False, False, 0)
-        top.pack_start(button("보안 설정", self.security), False, False, 0)
-        lock = button("잠금", self.lock)
+        top.pack_start(button(tr("테마"), self.choose_theme, "flat"), False, False, 0)
+        top.pack_start(button(tr("공통 명령 실행"), self.batch_command, "flat"), False, False, 0)
+        top.pack_start(button(tr("빠른 접속"), lambda: self.edit_host(quick=True), "primary"), False, False, 0)
+        top.pack_start(button(tr("보안 설정"), self.security), False, False, 0)
+        lock = button(tr("잠금"), self.lock)
         lock.set_sensitive(bool(self.vault.cipher))
         self.lock_button = lock
         top.pack_start(lock, False, False, 0)
-        self.root.pack_start(top, False, False, 0)
+        self.root.pack_start(appbar, False, False, 0)
         layout = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, wide_handle=True)
         self.root.pack_start(layout, True, True, 0)
         rail = margins(box(True, 12), 15)
         rail.set_size_request(315, -1)
         nav = box(True, 8)
         toggle = box(spacing=6)
-        for caption, mode, favorite in (("호스트", "hosts", False), ("즐겨찾기", "hosts", True),
-                                        ("스니펫", "snippets", False)):
-            toggle.pack_start(button(caption, lambda m=mode, f=favorite: self.navigate(m, f)), True, True, 0)
+        self.nav_buttons = {}
+        for caption, mode, favorite in ((tr("호스트"), "hosts", False), (tr("즐겨찾기"), "hosts", True),
+                                        (tr("스니펫"), "snippets", False)):
+            tab = button(caption, lambda m=mode, f=favorite: self.navigate(m, f))
+            self.nav_buttons[mode, favorite] = tab
+            toggle.pack_start(tab, True, True, 0)
         nav.pack_start(toggle, False, False, 0)
-        self.filter = Gtk.SearchEntry(placeholder_text="이름, 주소, 그룹 검색")
+        self.filter = Gtk.SearchEntry(placeholder_text=tr("이름, 주소, 그룹 검색"))
         self.filter.connect("search-changed", lambda _: self.update_list())
         nav.pack_start(self.filter, False, False, 0)
         rail.pack_start(nav, False, False, 0)
@@ -529,12 +772,13 @@ class Harbor(Gtk.Application):
         self.group_filter = Gtk.ComboBoxText()
         self.group_filter_handler = self.group_filter.connect("changed", lambda _: self.update_list())
         self.group_controls.pack_start(self.group_filter, True, True, 0)
-        self.group_controls.pack_start(button("그룹 관리", self.manage_groups), False, False, 0)
+        self.group_controls.pack_start(button(tr("그룹 관리"), self.manage_groups), False, False, 0)
         rail.pack_start(self.group_controls, False, False, 0)
         self.section = label("", "eyebrow")
         rail.pack_start(self.section, False, False, 0)
         self.items = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, activate_on_single_click=False)
-        self.items.set_placeholder(margins(label("표시할 항목이 없습니다.", "muted"), 12))
+        self.empty_label = label(tr("표시할 항목이 없습니다."), "muted")
+        self.items.set_placeholder(margins(self.empty_label, 12))
         self.items.set_header_func(self.update_group_header)
         self.items.connect("row-activated", lambda _, row: self.activate_item(row.record))
         self.items.connect("button-press-event", self.host_context_menu)
@@ -542,25 +786,20 @@ class Harbor(Gtk.Application):
         self.add_button = button("", lambda: self.edit_host() if self.mode == "hosts" else self.edit_snippet(), "primary")
         rail.pack_start(self.add_button, False, False, 0)
         actions = box()
-        actions.pack_start(button("편집", self.edit_selected), True, True, 0)
-        actions.pack_start(button("삭제", self.delete_selected), True, True, 0)
+        actions.pack_start(button(tr("편집"), self.edit_selected), True, True, 0)
+        actions.pack_start(button(tr("삭제"), self.delete_selected), True, True, 0)
         rail.pack_start(actions, False, False, 0)
         self.host_actions = box()
         for caption, action in (("SSH", lambda: self.connect_selected(False)), ("SFTP", lambda: self.connect_selected(True)),
-                                ("★", self.toggle_favorite), ("복제", self.duplicate)):
+                                ("★", self.toggle_favorite), (tr("복제"), self.duplicate)):
             self.host_actions.pack_start(button(caption, action), True, True, 0)
         rail.pack_start(self.host_actions, False, False, 0)
         layout.pack1(rail, resize=False, shrink=False)
         self.tabs = Gtk.Notebook(scrollable=True)
         layout.pack2(self.tabs, resize=True, shrink=False)
-        welcome = box(True, 12)
-        welcome.set_halign(Gtk.Align.CENTER)
-        welcome.set_valign(Gtk.Align.CENTER)
-        welcome.pack_start(label("작업공간", "eyebrow"), False, False, 0)
-        welcome.pack_start(label("어디에 접속할까요?", "heading"), False, False, 0)
-        welcome.pack_start(label("호스트를 더블 클릭하면 SSH에 연결됩니다.", "muted"), False, False, 0)
-        welcome.pack_start(label("파일을 관리하려면 호스트를 선택하고 SFTP를 누르세요.", "muted"), False, False, 0)
-        self.tabs.append_page(welcome, Gtk.Label(label="홈"))
+        welcome = self.home_page()
+        self.home_tab = Gtk.Label(label=tr("홈"))
+        self.tabs.append_page(welcome, self.home_tab)
         layout.set_position(345)
         self.root.show_all()
         self.refresh_group_filter()
@@ -568,13 +807,20 @@ class Harbor(Gtk.Application):
 
     def navigate(self, mode, favorite):
         self.mode, self.favorite_only = mode, favorite
+        for key, widget in self.nav_buttons.items():
+            context = widget.get_style_context()
+            (context.add_class if key == (mode, favorite) else context.remove_class)("current")
         self.items.set_activate_on_single_click(mode == "snippets")
-        self.section.set_text("즐겨찾기" if favorite else "저장된 호스트" if mode == "hosts" else "명령 스니펫")
-        self.add_button.set_label("+ 호스트 추가" if mode == "hosts" else "+ 스니펫 추가")
+        self.update_navigation()
+        self.update_list()
+
+    def update_navigation(self):
+        mode, favorite = self.mode, self.favorite_only
+        self.section.set_text(tr("즐겨찾기") if favorite else tr("저장된 호스트") if mode == "hosts" else tr("명령 스니펫"))
+        self.add_button.set_label(tr("+ 호스트 추가") if mode == "hosts" else tr("+ 스니펫 추가"))
         self.host_actions.set_visible(mode == "hosts")
         self.group_controls.set_visible(mode == "hosts")
-        self.filter.set_placeholder_text("이름, 주소, 그룹 검색" if mode == "hosts" else "이름 또는 명령 검색")
-        self.update_list()
+        self.filter.set_placeholder_text(tr("이름, 주소, 그룹 검색") if mode == "hosts" else tr("이름 또는 명령 검색"))
 
     def update_list(self):
         selected = self.selected()
@@ -593,13 +839,12 @@ class Harbor(Gtk.Application):
                 group = item.get("group", "")
                 if group_filter and group_filter != f"group:{group}":
                     continue
-                address = f'{item["user"]}@{item["address"]} · {item["port"]}'
-                subtitle = f"{group}  /  {address}" if group else address
+                subtitle = f'{item["user"]}@{item["address"]} · {item["port"]}'
                 name = ("★  " if item.get("favorite") else "") + item["name"]
             else:
                 subtitle = item["command"].splitlines()[0]
                 name = item["name"]
-            if query not in (name + " " + subtitle + item.get("command", "")).casefold():
+            if query not in (name + " " + subtitle + " " + item.get("group", "") + item.get("command", "")).casefold():
                 continue
             row = Gtk.ListBoxRow()
             row.record = item
@@ -616,6 +861,7 @@ class Harbor(Gtk.Application):
         self.items.show_all()
         if target:
             self.items.select_row(target)
+        self.refresh_home()
 
     def host_context_menu(self, view, event):
         if self.mode != "hosts" or event.button != 3:
@@ -625,13 +871,13 @@ class Harbor(Gtk.Application):
             view.select_row(row)
         host = row.record if row else None
         menu = Gtk.Menu()
-        actions = [("호스트 추가", self.edit_host)]
+        actions = [(tr("호스트 추가"), self.edit_host)]
         if host:
-            favorite = "즐겨찾기 해제" if host.get("favorite") else "즐겨찾기 추가"
+            favorite = tr("즐겨찾기 해제") if host.get("favorite") else tr("즐겨찾기 추가")
             actions.extend((
-                ("호스트 편집", self.edit_selected), ("삭제", self.delete_selected),
+                (tr("호스트 편집"), self.edit_selected), (tr("삭제"), self.delete_selected),
                 ("SSH", lambda: self.connect_selected(False)), ("SFTP", lambda: self.connect_selected(True)),
-                (favorite, self.toggle_favorite), ("복제", self.duplicate),
+                (favorite, self.toggle_favorite), (tr("복제"), self.duplicate),
             ))
         for title, action in actions:
             item = Gtk.MenuItem(label=title)
@@ -645,7 +891,7 @@ class Harbor(Gtk.Application):
     def update_group_header(self, row, previous, _data=None):
         group = row.record.get("group", "")
         if self.mode == "hosts" and (previous is None or previous.record.get("group", "") != group):
-            row.set_header(margins(label(group or "그룹 없음", "eyebrow"), 7))
+            row.set_header(margins(label(group or tr("그룹 없음"), "eyebrow"), 7))
         else:
             row.set_header(None)
 
@@ -653,8 +899,8 @@ class Harbor(Gtk.Application):
         selected = preferred if preferred is not None else self.group_filter.get_active_id()
         self.group_filter.handler_block(self.group_filter_handler)
         self.group_filter.remove_all()
-        self.group_filter.append("", "모든 그룹")
-        self.group_filter.append("group:", "그룹 없음")
+        self.group_filter.append("", tr("모든 그룹"))
+        self.group_filter.append("group:", tr("그룹 없음"))
         for group in self.vault.group_names():
             self.group_filter.append(f"group:{group}", group)
         if selected is None or not self.group_filter.set_active_id(selected):
@@ -662,9 +908,9 @@ class Harbor(Gtk.Application):
         self.group_filter.handler_unblock(self.group_filter_handler)
 
     def manage_groups(self):
-        dialog = Gtk.Dialog(title="그룹 관리", transient_for=self.window, modal=True)
+        dialog = Gtk.Dialog(title=tr("그룹 관리"), transient_for=self.window, modal=True)
         dialog.set_default_size(400, 300)
-        dialog.add_button("닫기", Gtk.ResponseType.CLOSE)
+        dialog.add_button(tr("닫기"), Gtk.ResponseType.CLOSE)
         content = margins(box(True, 8), 12)
         dialog.get_content_area().pack_start(content, True, True, 0)
         groups = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
@@ -691,18 +937,18 @@ class Harbor(Gtk.Application):
             original = row.group if operation != "add" else None
             name = None
             if operation == "delete":
-                if not notice(dialog, "그룹 삭제", f"{original} 그룹의 호스트를 ‘그룹 없음’으로 옮깁니다.", True):
+                if not notice(dialog, tr("그룹 삭제"), tr("{0} 그룹의 호스트를 ‘그룹 없음’으로 옮깁니다.", original), True):
                     return
             else:
-                result = fields(dialog, "그룹 추가" if operation == "add" else "그룹 이름 변경",
-                                [("이름", original or "", "text")])
+                result = fields(dialog, tr("그룹 추가") if operation == "add" else tr("그룹 이름 변경"),
+                                [(tr("이름"), original or "", "text")])
                 if result is None:
                     return
                 name = result[0].strip()
             try:
                 self.vault.change_group(original, name)
             except (ValueError, OSError) as error:
-                notice(dialog, "그룹 저장 실패", error)
+                notice(dialog, tr("그룹 저장 실패"), error)
                 return
             active = self.group_filter.get_active_id()
             if original is not None and active == f"group:{original}":
@@ -711,7 +957,7 @@ class Harbor(Gtk.Application):
             self.update_list()
             refresh(name)
 
-        for caption, op in (("추가", "add"), ("이름 변경", "rename"), ("삭제", "delete")):
+        for caption, op in ((tr("추가"), "add"), (tr("이름 변경"), "rename"), (tr("삭제"), "delete")):
             actions.pack_start(button(caption, lambda action=op: change(action)), True, True, 0)
         refresh()
         dialog.show_all()
@@ -732,7 +978,7 @@ class Harbor(Gtk.Application):
             self.vault.save()
         except OSError as error:
             self.vault.data[category] = previous
-            notice(self.window, "저장 실패", error)
+            notice(self.window, tr("저장 실패"), error)
             return False
         self.update_list()
         return True
@@ -747,20 +993,20 @@ class Harbor(Gtk.Application):
         while True:
             name, address, port, user, auth, key, group, forward = values
             form = [
-                ("이름", name, "text"), ("서버 주소", address, "text"), ("포트", port, "text"),
-                ("사용자 ID", user, "text"),
-                ("인증", (auth, [("password", "ID / 비밀번호"), ("key", "개인 키 파일")]), "choice"),
-                ("개인 키", key, "file"),
-                ("그룹", (f"group:{group}", [("group:", "그룹 없음")] +
+                (tr("이름"), name, "text"), (tr("서버 주소"), address, "text"), (tr("포트"), port, "text"),
+                (tr("사용자 ID"), user, "text"),
+                (tr("인증"), (auth, [("password", tr("ID / 비밀번호")), ("key", tr("개인 키 파일"))]), "choice"),
+                (tr("개인 키"), key, "file"),
+                (tr("그룹"), (f"group:{group}", [("group:", tr("그룹 없음"))] +
                           [(f"group:{name}", name) for name in self.vault.group_names()]), "choice"),
-                ("로컬 포워딩\n한 줄에 하나\n8888:localhost:80", forward, "multiline"),
+                (tr("로컬 포워딩\n한 줄에 하나\n8888:localhost:80"), forward, "multiline"),
             ]
             if not quick:
-                form.insert(5, ("새 비밀번호 (입력 시 저장)" if old_ref else "비밀번호 (입력 시 저장)",
+                form.insert(5, (tr("새 비밀번호 (입력 시 저장)") if old_ref else tr("비밀번호 (입력 시 저장)"),
                                 password, "secret"))
                 if old_ref:
-                    form.insert(6, ("저장된 비밀번호 삭제", remove_password, "check"))
-            result = fields(self.window, "빠른 SSH 접속" if quick else "호스트 설정", form)
+                    form.insert(6, (tr("저장된 비밀번호 삭제"), remove_password, "check"))
+            result = fields(self.window, tr("빠른 SSH 접속") if quick else tr("호스트 설정"), form)
             if result is None:
                 return
             if not quick:
@@ -773,18 +1019,16 @@ class Harbor(Gtk.Application):
             try:
                 port = int(port)
                 if not validate_host(address) or not re.fullmatch(r"[^\s\x00-\x1f\x7f]+", user) or not 1 <= port <= 65535:
-                    raise ValueError("서버 주소, 사용자 ID 및 포트(1–65535)를 확인하세요.")
+                    raise ValueError(tr("서버 주소, 사용자 ID 및 포트(1–65535)를 확인하세요."))
                 key = str(Path(key).expanduser().absolute()) if key else ""
                 if password and (auth != "password" or remove_password or any(char in password for char in "\r\n")):
-                    raise ValueError("비밀번호를 저장하려면 ID / 비밀번호 인증을 선택하고 삭제 항목을 해제하세요.")
+                    raise ValueError(tr("비밀번호를 저장하려면 ID / 비밀번호 인증을 선택하고 삭제 항목을 해제하세요."))
                 if auth == "key" and (not key or not Path(key).is_file()):
-                    raise ValueError("읽을 수 있는 개인 키 파일을 선택하세요.")
-                if any(not re.fullmatch(r"(?:127\.0\.0\.1:)?[0-9]{1,5}:(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9_.-]+):[0-9]{1,5}", line)
-                       or not all(1 <= int(p) <= 65535 for p in (line.removeprefix("127.0.0.1:").split(":")[0], line.rsplit(":", 1)[1]))
-                       for line in forward.splitlines()):
-                    raise ValueError("로컬 포워딩을 로컬포트:대상주소:대상포트 형식으로 입력하세요.")
+                    raise ValueError(tr("읽을 수 있는 개인 키 파일을 선택하세요."))
+                if not profiles.valid_forward(forward):
+                    raise ValueError(tr("로컬 포워딩을 로컬포트:대상주소:대상포트 형식으로 입력하세요."))
             except (ValueError, OSError) as error:
-                notice(self.window, "호스트 설정 확인", error)
+                notice(self.window, tr("호스트 설정 확인"), error)
                 continue
             host = dict(id=item.get("id", uuid.uuid4().hex), name=name or address, address=address, port=port,
                         user=user, auth=auth, key=key, group=group, forward=forward, favorite=item.get("favorite", False))
@@ -800,7 +1044,7 @@ class Harbor(Gtk.Application):
                 try:
                     credentials.store(new_ref, password)
                 except credentials.CredentialError as error:
-                    notice(self.window, "비밀번호 저장 실패", error)
+                    notice(self.window, tr("비밀번호 저장 실패"), error)
                     continue
             if new_ref:
                 host["credential_id"] = new_ref
@@ -815,7 +1059,7 @@ class Harbor(Gtk.Application):
         try:
             credentials.clear(identifier)
         except credentials.CredentialError as error:
-            notice(self.window, "키링 비밀번호 삭제 실패", error)
+            notice(self.window, tr("키링 비밀번호 삭제 실패"), error)
 
     def saved_password(self, host):
         if host["auth"] != "password" or not host.get("credential_id"):
@@ -824,24 +1068,24 @@ class Harbor(Gtk.Application):
             secret = credentials.lookup(host["credential_id"])
             if secret is not None:
                 return secret
-            message = "키링에 저장된 비밀번호 항목을 찾을 수 없습니다."
+            message = tr("키링에 저장된 비밀번호 항목을 찾을 수 없습니다.")
         except credentials.CredentialError as error:
             message = str(error)
-        notice(self.window, "비밀번호를 불러올 수 없습니다", message + "\n이번 접속에서는 직접 입력하세요.")
+        notice(self.window, tr("비밀번호를 불러올 수 없습니다"), message + tr("\n이번 접속에서는 직접 입력하세요."))
         return None
 
     def edit_snippet(self, original=None):
         item = original or {}
         name, command = item.get("name", ""), item.get("command", "")
         while True:
-            result = fields(self.window, "명령 스니펫", [("이름", name, "text"), ("명령", command, "multiline")])
+            result = fields(self.window, tr("명령 스니펫"), [(tr("이름"), name, "text"), (tr("명령"), command, "multiline")])
             if not result:
                 return
             name, command = [value.strip() for value in result]
             if name and command and not any(ord(char) < 32 and char not in "\n\t" for char in command):
                 self.replace("snippets", original, dict(id=item.get("id", uuid.uuid4().hex), name=name, command=command))
                 return
-            notice(self.window, "명령 스니펫 확인", "이름과 명령을 입력하세요. 제어 문자는 사용할 수 없습니다.")
+            notice(self.window, tr("명령 스니펫 확인"), tr("이름과 명령을 입력하세요. 제어 문자는 사용할 수 없습니다."))
 
     def edit_selected(self):
         record = self.selected()
@@ -850,7 +1094,7 @@ class Harbor(Gtk.Application):
 
     def delete_selected(self):
         record = self.selected()
-        if record and notice(self.window, "저장된 항목 삭제", record["name"], True):
+        if record and notice(self.window, tr("저장된 항목 삭제"), record["name"], True):
             identifier = record.get("credential_id")
             if self.replace(self.mode, record, None) and identifier:
                 self.clear_credential(identifier)
@@ -863,7 +1107,7 @@ class Harbor(Gtk.Application):
     def duplicate(self):
         record = self.selected()
         if record:
-            copy = dict(record, id=uuid.uuid4().hex, name=record["name"] + " (복사본)")
+            copy = dict(record, id=uuid.uuid4().hex, name=record["name"] + tr(" (복사본)"))
             copy.pop("credential_id", None)
             self.replace("hosts", None, copy)
 
@@ -889,21 +1133,21 @@ class Harbor(Gtk.Application):
         targets = [session for session in self.sessions.values()
                    if isinstance(session, TerminalSession) and session.can_run_command()]
         if not targets:
-            notice(self.window, "공통 명령 실행", "연결된 SSH 터미널이 없습니다.")
+            notice(self.window, tr("공통 명령 실행"), tr("연결된 SSH 터미널이 없습니다."))
             return
-        result = fields(self.window, "공통 명령 실행", [("명령", "", "multiline")],
-                        description=SHELL_PROMPT_NOTE)
+        result = fields(self.window, tr("공통 명령 실행"), [(tr("명령"), "", "multiline")],
+                        description=shell_prompt_note())
         if not result or not result[0].strip():
             return
         command = result[0].strip()
         try:
             payload = terminal_input(command).encode("utf-8")
         except ValueError as error:
-            notice(self.window, "공통 명령 실행", error)
+            notice(self.window, tr("공통 명령 실행"), error)
             return
         targets = [terminal for terminal in targets if terminal.can_run_command()]
         if not targets:
-            notice(self.window, "공통 명령 실행", "대상 SSH 연결이 종료되었습니다.")
+            notice(self.window, tr("공통 명령 실행"), tr("대상 SSH 연결이 종료되었습니다."))
             return
         for terminal in targets:
             if command == "clear":
@@ -919,9 +1163,9 @@ class Harbor(Gtk.Application):
 
     def make_file_browser(self, host):
         secret = self.saved_password(host)
-        prompt = "서버 비밀번호" if host["auth"] == "password" else "키 암호 · 암호가 없으면 비워두기"
+        prompt = tr("서버 비밀번호") if host["auth"] == "password" else tr("키 암호 · 암호가 없으면 비워두기")
         def enter_password(retry=False):
-            title = "저장된 비밀번호 인증 실패 · 다시 입력" if retry else f'SFTP · {host["name"]}'
+            title = tr("저장된 비밀번호 인증 실패 · 다시 입력") if retry else f'SFTP · {host["name"]}'
             result = fields(self.window, title, [(prompt, "", "secret")])
             return result[0] if result else None
 
@@ -955,7 +1199,7 @@ class Harbor(Gtk.Application):
 
     def connect_host(self, host, sftp):
         if host["auth"] == "key" and not Path(host["key"]).is_file():
-            notice(self.window, "개인 키를 열 수 없습니다", host["key"])
+            notice(self.window, tr("개인 키를 열 수 없습니다"), host["key"] or tr("호스트 편집에서 개인 키를 선택하세요."))
             return
         if sftp:
             for page, existing in self.sessions.items():
@@ -972,7 +1216,7 @@ class Harbor(Gtk.Application):
             try:
                 session = TerminalSession(self.window, host, self.vault, lambda: self.make_file_browser(host), secret)
             except OSError as error:
-                notice(self.window, "SSH 인증 시작 실패", error)
+                notice(self.window, tr("SSH 인증 시작 실패"), error)
                 return
         tab = box()
         title = label(f'{"SFTP" if sftp else "SSH"} · {host["name"]}')
@@ -980,7 +1224,8 @@ class Harbor(Gtk.Application):
         title.set_ellipsize(Pango.EllipsizeMode.END)
         tab.pack_start(title, True, True, 0)
         close = button("×", lambda: self.close_session(session), "tab-close")
-        close.set_tooltip_text("연결 닫기")
+        session.close_button = close
+        close.set_tooltip_text(tr("연결 닫기"))
         tab.pack_start(close, False, False, 0)
         self.sessions[session.page] = session
         index = self.tabs.append_page(session.page, tab)
@@ -999,7 +1244,7 @@ class Harbor(Gtk.Application):
             self.tabs.remove_page(index)
 
     def lock(self):
-        if self.sessions and not notice(self.window, "작업공간 잠금", "열린 SSH 및 SFTP 연결을 종료합니다.", True):
+        if self.sessions and not notice(self.window, tr("작업공간 잠금"), tr("열린 SSH 및 SFTP 연결을 종료합니다."), True):
             return
         for session in list(self.sessions.values()):
             self.close_session(session)
@@ -1008,9 +1253,9 @@ class Harbor(Gtk.Application):
 
     def security(self):
         protected = bool(self.vault.cipher)
-        definitions = [("현재 비밀번호", "", "secret")] if protected else []
-        definitions += [("새 앱 비밀번호", "", "secret"), ("새 앱 비밀번호 확인", "", "secret")]
-        title = "앱 비밀번호 설정" if not protected else "앱 비밀번호 변경 · 두 새 항목을 비우면 해제"
+        definitions = [(tr("현재 비밀번호"), "", "secret")] if protected else []
+        definitions += [(tr("새 앱 비밀번호"), "", "secret"), (tr("새 앱 비밀번호 확인"), "", "secret")]
+        title = tr("앱 비밀번호 설정") if not protected else tr("앱 비밀번호 변경 · 두 새 항목을 비우면 해제")
         result = fields(self.window, title, definitions)
         if result is None:
             return
@@ -1023,24 +1268,24 @@ class Harbor(Gtk.Application):
                 if not hmac.compare_digest(current.decrypt(challenge), b"harbor"):
                     raise InvalidToken
             except InvalidToken:
-                notice(self.window, "비밀번호 확인", "현재 비밀번호가 일치하지 않습니다.")
+                notice(self.window, tr("비밀번호 확인"), tr("현재 비밀번호가 일치하지 않습니다."))
                 return
         password, repeated = result
         if password != repeated or (password and len(password) < 8) or (not protected and not password):
-            notice(self.window, "비밀번호 확인", "8자 이상으로 입력하고 확인 항목을 일치시켜 주세요.")
+            notice(self.window, tr("비밀번호 확인"), tr("8자 이상으로 입력하고 확인 항목을 일치시켜 주세요."))
             return
-        if not password and not notice(self.window, "앱 비밀번호 해제", "저장된 호스트와 스니펫의 암호화를 해제합니다.", True):
+        if not password and not notice(self.window, tr("앱 비밀번호 해제"), tr("저장된 호스트와 스니펫의 암호화를 해제합니다."), True):
             return
         try:
             self.vault.change_password(password)
         except OSError as error:
-            notice(self.window, "저장 실패", error)
+            notice(self.window, tr("저장 실패"), error)
             return
         self.lock_button.set_sensitive(bool(password))
-        notice(self.window, "보안 설정", "앱 비밀번호를 저장했습니다." if password else "앱 비밀번호를 해제했습니다.")
+        notice(self.window, tr("보안 설정"), tr("앱 비밀번호를 저장했습니다.") if password else tr("앱 비밀번호를 해제했습니다."))
 
     def before_close(self, *_):
-        if self.sessions and not notice(self.window, "Harbor SSH 종료", "열린 SSH 및 SFTP 탭을 모두 닫으시겠습니까?", True):
+        if self.sessions and not notice(self.window, tr("Harbor SSH 종료"), tr("열린 SSH 및 SFTP 탭을 모두 닫으시겠습니까?"), True):
             return True
         for session in list(self.sessions.values()):
             self.close_session(session)

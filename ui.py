@@ -1,4 +1,6 @@
 """GTK widgets shared by the workspace and SFTP browser."""
+import i18n
+from i18n import tr
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -13,6 +15,8 @@ def box(vertical=False, spacing=8):
 
 def label(text, style=None):
     widget = Gtk.Label(label=text, xalign=0)
+    if isinstance(text, i18n.Message):
+        widget.message = text
     if style:
         widget.get_style_context().add_class(style)
     return widget
@@ -20,6 +24,8 @@ def label(text, style=None):
 
 def button(text, callback, style=None):
     widget = Gtk.Button(label=text)
+    if isinstance(text, i18n.Message):
+        widget.message = text
     if style:
         widget.get_style_context().add_class(style)
     widget.connect("clicked", lambda _: callback())
@@ -41,8 +47,11 @@ def margins(widget, amount):
 def notice(parent, title, body, confirm=False):
     dialog = Gtk.MessageDialog(transient_for=parent, modal=True,
                                message_type=Gtk.MessageType.QUESTION if confirm else Gtk.MessageType.INFO,
-                               buttons=Gtk.ButtonsType.OK_CANCEL if confirm else Gtk.ButtonsType.OK,
+                               buttons=Gtk.ButtonsType.NONE,
                                text=title)
+    if confirm:
+        dialog.add_button(tr("취소"), Gtk.ResponseType.CANCEL)
+    dialog.add_button(tr("확인"), Gtk.ResponseType.OK)
     dialog.format_secondary_text(str(body))
     result = dialog.run()
     dialog.destroy()
@@ -52,7 +61,7 @@ def notice(parent, title, body, confirm=False):
 def fields(parent, title, definitions, *, description=None):
     dialog = Gtk.Dialog(title=title, transient_for=parent, modal=True)
     dialog.set_default_size(500, -1)
-    dialog.add_buttons("취소", Gtk.ResponseType.CANCEL, "확인", Gtk.ResponseType.OK)
+    dialog.add_buttons(tr("취소"), Gtk.ResponseType.CANCEL, tr("확인"), Gtk.ResponseType.OK)
     dialog.set_default_response(Gtk.ResponseType.OK)
     grid = Gtk.Grid(column_spacing=15, row_spacing=12)
     if description:
@@ -92,13 +101,13 @@ def fields(parent, title, definitions, *, description=None):
                 widget.pack_start(field, True, True, 0)
 
                 def browse(entry=field):
-                    chooser = Gtk.FileChooserNative.new("개인 키 선택", dialog, Gtk.FileChooserAction.OPEN,
-                                                        "선택", "취소")
+                    chooser = Gtk.FileChooserNative.new(tr("개인 키 선택"), dialog, Gtk.FileChooserAction.OPEN,
+                                                        tr("선택"), tr("취소"))
                     if chooser.run() == Gtk.ResponseType.ACCEPT:
                         entry.set_text(chooser.get_filename())
                     chooser.destroy()
 
-                widget.pack_start(button("찾기", browse), False, False, 0)
+                widget.pack_start(button(tr("찾기"), browse), False, False, 0)
         widget.set_hexpand(True)
         grid.attach(widget, 1, row, 1, 1)
         inputs.append(read)
@@ -109,10 +118,19 @@ def fields(parent, title, definitions, *, description=None):
 
 
 def choose(parent, title, action, suggested=None):
-    dialog = Gtk.FileChooserNative.new(title, parent, action, "선택", "취소")
+    dialog = Gtk.FileChooserNative.new(title, parent, action, tr("선택"), tr("취소"))
     if suggested:
         dialog.set_current_name(suggested)
         dialog.set_do_overwrite_confirmation(True)
     result = dialog.get_filename() if dialog.run() == Gtk.ResponseType.ACCEPT else None
     dialog.destroy()
     return result
+
+
+def translate_widgets(widget):
+    """Update only captions tagged at creation. Leave input and data untouched."""
+    if hasattr(widget, "message"):
+        widget.set_label(i18n.current(widget.message))
+    if isinstance(widget, Gtk.Container):
+        for child in widget.get_children():
+            translate_widgets(child)

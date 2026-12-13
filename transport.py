@@ -1,4 +1,5 @@
 """SSH commands and SFTP host key verification."""
+from i18n import tr
 import base64
 import hashlib
 import re
@@ -68,25 +69,25 @@ def open_ssh_transport(host, secret, confirm, publish):
                 if ("ssh-rsa" if algorithm.startswith("rsa-sha2-") else algorithm) in known
             )
             if not options.key_types:
-                raise ValueError(f"{name}의 저장된 서버 키 유형을 지원하지 않습니다.")
+                raise ValueError(tr("{0}의 저장된 서버 키 유형을 지원하지 않습니다.", name))
         transport.start_client(timeout=12)
         key = transport.get_remote_server_key()
         with KEY_LOCK:
             known = paramiko.HostKeys(str(KNOWN)).lookup(name)
             if known is not None:
                 if key.get_name() not in known or known[key.get_name()] != key:
-                    raise ValueError(f"{name}의 저장된 서버 키와 일치하지 않습니다.")
+                    raise ValueError(tr("{0}의 저장된 서버 키와 일치하지 않습니다.", name))
                 trusted = True
             else:
                 trusted = False
         if not trusted:
             fingerprint = base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
             if not confirm(f"{name}\n{key.get_name()}  SHA256:{fingerprint}"):
-                raise ValueError("서버 키를 승인하지 않았습니다.")
+                raise ValueError(tr("서버 키를 승인하지 않았습니다."))
             with KEY_LOCK:
                 known = paramiko.HostKeys(str(KNOWN)).lookup(name)
                 if known is not None and (key.get_name() not in known or known[key.get_name()] != key):
-                    raise ValueError("서버 키가 변경되었습니다.")
+                    raise ValueError(tr("서버 키가 변경되었습니다."))
                 if known is None:
                     with KNOWN.open("a", encoding="utf-8") as stream:
                         stream.write(f"{name} {key.get_name()} {key.get_base64()}\n")
@@ -100,7 +101,7 @@ def open_ssh_transport(host, secret, confirm, publish):
                 except paramiko.SSHException:
                     continue
             else:
-                raise ValueError("키 형식 또는 암호를 확인하세요. Ed25519, ECDSA, RSA 키를 지원합니다.")
+                raise ValueError(tr("키 형식 또는 암호를 확인하세요. Ed25519, ECDSA, RSA 키를 지원합니다."))
             transport.auth_publickey(host["user"], private_key)
         else:
             transport.auth_password(host["user"], secret, fallback=True)

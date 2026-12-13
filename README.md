@@ -1,46 +1,57 @@
 # Harbor SSH
 
-Linux Mint용 SSH 및 SFTP 데스크톱 클라이언트입니다. GTK 화면과 VTE 터미널을 사용합니다.
+**English** · [한국어](README.ko.md) · [日本語](README.ja.md)
 
-## 0.1.6 설치
+Harbor SSH is a desktop SSH and SFTP client for Linux Mint and Windows. Organize servers into groups, run commands across open terminals, and edit remote files directly from a session.
 
-- Linux Mint 22.x와 Ubuntu 24.04의 x86-64 시스템에서 `.deb`을 내려받고 `sudo apt install ./harbor-ssh_0.1.6_amd64.deb`를 실행합니다. 시작 메뉴에서 **Harbor SSH**를 엽니다.
-- Windows 10/11 x86-64에서 ZIP을 풀고 **Harbor-SSH.exe**를 실행합니다. Windows판은 별도의 Tk 화면에서 SSH, 호스트 관리, SFTP 전송 및 원격 텍스트 편집을 제공합니다. Windows판에도 명령 스니펫과 원격 파일 우클릭 메뉴가 있습니다. VTE 터미널, 접이식 패널, 호스트별 폴더 복원 및 줄 번호·바꾸기는 Linux판에서 지원합니다.
-- Linux 소스에서 실행하려면 패키지에 명시된 시스템 의존성을 설치하고 `./run.sh`를 실행합니다. Linux 패키지는 `packaging/build-linux.sh`, Windows ZIP은 Windows PowerShell에서 `packaging/build-windows.ps1`로 빌드합니다.
+## Install v0.1.7
 
-## 업데이트
+Download the package for your system from [GitHub Releases](https://github.com/mycodehive/harbor/releases/tag/v0.1.7). The release includes SHA256SUMS for both downloads.
 
-앱을 시작할 때와 실행 중 4시간마다 GitHub의 최신 안정 릴리스를 확인합니다. 새 패키지가 있으면 OS 알림의 **업데이트** 또는 왼쪽 위 **HARBOR / SSH → 업데이트 설치**를 눌러 Linux 패키지 설치 프로그램을 엽니다. 설치 후 앱을 다시 실행하면 새 버전을 사용합니다. 앱 메뉴에서 업데이트를 수동으로 확인하거나 GitHub 저장소와 릴리스 페이지를 열 수 있습니다.
+- **Linux Mint 22.x or Ubuntu 24.04, x86-64** — In the download directory, run `sudo apt install ./harbor-ssh_0.1.7_amd64.deb`. Open **Harbor SSH** from the applications menu.
+- **Windows 10 or 11, x64** — Extract the entire `harbor-ssh-0.1.7-windows-x64.zip` archive. Run `Harbor-SSH.exe` with its accompanying files in place. The executable is unsigned.
 
-Windows에서도 시작 시 및 실행 중 4시간마다 확인합니다. Windows 알림의 **업데이트** 또는 앱 메뉴의 **업데이트 설치**를 누르면 ZIP을 검증한 뒤 현재 사용자 폴더에 설치합니다. 열려 있는 SSH 탭을 정리한 뒤 Harbor SSH를 다시 실행하면 설치된 새 버전이 시작됩니다. 자동 알림은 Windows 알림이 허용된 배포 실행 파일에서 제공됩니다.
+**Switch to English** by opening **HARBOR / SSH → 언어 / Language → English**. The first launch uses Korean. Changing the language keeps your connections open and takes effect immediately. Harbor remembers your choice. Host names, groups, snippets and server output stay as entered. System dialogs may use the OS language.
 
-## 개발 원칙
+Use **Theme** to choose Clear Bay, Fresh Leaves, Sand or Evening Harbor. The choice applies to open terminals and persists across launches.
 
-새 기능과 동작 변경은 Linux와 Windows 양쪽에 적용하고, 플랫폼별 동작을 각각 검증합니다.
+## Connect to a server
 
-## 연결 및 관리
+1. Choose **Add host**. Enter a name, server address, port and username. Choose password authentication or select a private key file.
+2. Enter a password to save it in the Linux keyring or Windows Credential Manager for SSH and SFTP. Leave it blank on a new host to be prompted when connecting. When editing the same login, a blank field keeps the saved password. Use **Remove saved password** to delete it. Key passphrases are never saved.
+3. Click a host once to select it. Choose **Connect via SSH** or **Open SFTP** on Home. Double-click to start SSH directly. Verify the host key fingerprint with the server administrator before accepting it. SSH and SFTP share trusted keys. If the key changes, verify the change before removing only that host’s old entry from `known_hosts`.
 
-- **그룹 관리**에서 개인, 회사 등 그룹을 추가하거나 이름을 바꿉니다. **호스트 추가·편집**에서 그룹을 선택합니다. 그룹을 삭제하면 소속 호스트는 **그룹 없음**으로 이동합니다.
-- Linux 호스트 목록의 그룹 필터로 특정 그룹만 볼 수 있습니다. Windows 호스트 목록에서는 그룹을 펼치거나 접을 수 있습니다.
+Use **Manage groups** to separate personal and work servers. Deleting a group moves its hosts to **Ungrouped**. Search by host name, address or group. Right-click a host to edit, duplicate, favorite or connect to it.
 
-- **호스트 추가**에서 주소, 포트, 사용자 ID와 인증 방식을 선택합니다. 호스트를 더블 클릭하면 SSH가 열립니다. **빠른 접속**은 호스트 목록에 저장하지 않고 SSH를 엽니다.
-- 호스트 추가 또는 편집에서 **ID / 비밀번호**를 선택하고 비밀번호 칸을 채우면 Linux Mint 시스템 키링에 저장되어 SSH와 SFTP에 사용됩니다. 기존 호스트에서 비밀번호 칸을 비워두면 같은 서버와 ID의 저장된 비밀번호를 유지합니다. **저장된 비밀번호 삭제**를 선택해 지울 수 있습니다. 비밀번호를 저장하지 않은 호스트는 접속할 때 직접 입력합니다. 개인 키 방식은 키 파일을 지정하며 키 암호는 저장하지 않습니다.
-- 최초 연결 시 표시되는 서버 키 지문을 서버 관리자에게 확인한 뒤 승인합니다. 승인한 서버 키는 SSH와 SFTP에서 공유합니다. 서버 키가 변경되었다면 관리자를 통해 변경을 확인하고 앱의 `known_hosts`에서 해당 호스트 항목만 삭제한 뒤 다시 승인합니다.
-- 호스트에 그룹을 지정한 다음 이름, 주소, 그룹으로 검색할 수 있습니다. **★** 버튼으로 즐겨찾기에 추가하고 **복제**로 유사한 접속 정보를 만듭니다.
-- **SFTP** 탭에서 경로 탐색, 파일 업로드와 다운로드, 새 폴더, 이름 변경, 파일 및 빈 폴더 삭제를 사용할 수 있습니다. 업로드는 동명 파일이 있으면 중단합니다. 다운로드는 임시 파일에 받은 뒤 완료할 때 지정한 위치로 옮깁니다. 폴더 전체의 전송은 지원 범위에 포함되어 있지 않습니다.
-- Linux에서 SSH 탭의 **원격 파일** 버튼을 눌러 터미널 옆에 파일 패널을 엽니다. 같은 버튼으로 접을 수 있고, 저장된 호스트마다 마지막으로 연 폴더를 복원합니다. 폴더를 펼쳐 탐색하고 텍스트 파일을 더블 클릭하면 편집기를 열 수 있습니다. **서버에 저장** 또는 Ctrl+S로 저장합니다. Ctrl+F로 찾기를 열고 Enter와 Shift+Enter로 다음 항목과 이전 항목으로 이동합니다. Linux 편집기는 줄 번호를 표시합니다. Ctrl+H로 한 항목 또는 모든 일치 항목을 바꾸고, Esc로 찾기·바꾸기를 닫습니다. UTF-8과 BOM이 있는 UTF-16 텍스트를 최대 4 MiB까지 열 수 있습니다. 저장 중 원본의 변경이 감지되면 중단합니다. 저장에는 대상 폴더 쓰기 권한과 서버의 OpenSSH 원자적 이름 변경 확장이 필요합니다.
-- 원격 파일 목록에서 우클릭한 뒤 **복사** 또는 **이동**을 선택하고 대상 폴더에서 **붙여넣기**를 선택합니다. 폴더 내용도 함께 복사할 수 있으며 동명 항목은 덮어쓰지 않습니다. **경로 복사**는 선택 항목의 원격 절대 경로를 시스템 클립보드에 넣습니다.
-- **스니펫**에서 명령을 저장하고 한 번 클릭하면 확인창 없이 현재 SSH 터미널에 입력됩니다. Enter를 누르면 실행됩니다. 여러 줄과 탭이 포함된 명령은 POSIX 셸에서 실행할 수 있는 한 줄로 입력됩니다. 활성 SSH 탭이 없으면 원본 명령을 클립보드에 복사합니다.
-- SSH 로컬 포워딩은 호스트 설정에서 한 줄에 하나씩 입력합니다. 예를 들어 `8888:localhost:80`은 연결 중인 서버에서 보이는 `localhost:80`을 현재 컴퓨터의 8888번 포트에 연결합니다. SFTP는 별도 연결입니다.
-- 터미널의 복사·붙여넣기·검색 단축키는 각각 Ctrl+Shift+C, Ctrl+Shift+V, Ctrl+Shift+F입니다.
-- 터미널의 **글자 −**와 **글자 +**로 바꾼 최근 글자 크기는 새 SSH 탭과 앱을 다시 실행한 뒤에도 적용됩니다.
+## Work in terminals
 
-- 터미널에 포커스를 둔 상태에서 **왼쪽 Ctrl + 마우스 휠**로 글자 크기를 조절합니다. 우클릭 메뉴에서 복사, 붙여넣기, 전체 선택과 글자 크기 초기화를 사용할 수 있습니다.
+- Click a **Snippet** to insert it into the active SSH terminal. Press Enter to run it. With no active terminal, Harbor copies the command to the clipboard.
+- **Run on all tabs** sends a command to the current shell in every connected SSH tab. Check that each shell is at an empty prompt before submitting. Output stays in each tab. Sending just `clear` clears each display and moves the prompt to the first line.
+- Hold **Left Ctrl** and scroll to change the font size. New sessions inherit the last size. Right-click for clipboard and zoom commands. Use Ctrl+Shift+C and Ctrl+Shift+V to copy and paste.
 
-- 상단의 **공통 명령 실행**에 명령을 입력하고 확인을 누르면 각 SSH 탭의 현재 셸과 작업 디렉터리에서 실행합니다. 출력은 해당 SSH 탭에 표시됩니다. 대상 탭을 모두 빈 셸 프롬프트에 둔 상태에서 실행하세요. 공통 명령으로 `clear`만 입력하면 열린 터미널의 화면을 정리하고 현재 입력 줄을 첫 줄로 옮깁니다.
+## Transfer and edit files
 
-## 잠금 및 데이터
+Open **Remote files** in an SSH tab or start SFTP from Home. Upload or download individual files. Right-click an item, choose **Copy** or **Move**, then **Paste** in the destination folder. Remote copies can include directories. Existing names are not overwritten. **Copy path** copies the absolute remote path.
 
-**보안 설정**에서 8자 이상의 앱 비밀번호를 설정하면 저장한 호스트와 스니펫이 암호화되고 앱을 시작할 때 비밀번호를 요구합니다. **잠금**을 누르면 열린 연결을 종료하고 잠금 화면으로 돌아갑니다. 개인 키 파일과 서버 신뢰 목록은 이 암호화의 대상이 아닙니다.
+Double-click a text file to edit it. Use Ctrl+F to find text and Ctrl+S to save. The editor accepts UTF-8 or UTF-16 with a BOM up to 4 MiB. It stops if the original changes. Saving requires write access to the folder and server support for the OpenSSH atomic rename extension.
 
-데이터 디렉터리는 Linux에서 기본적으로 `~/.local/share/harbor-ssh`이고 Windows에서는 `%LOCALAPPDATA%\HarborSSH`입니다. `XDG_DATA_HOME`이 설정된 경우 그 아래에 저장합니다. 백업할 때는 앱을 닫고 `vault.json`과 `known_hosts`를 함께 보관합니다. 저장된 서버 비밀번호는 시스템 키링에 별도로 들어 있습니다. 앱 비밀번호를 잊으면 암호화된 호스트와 스니펫을 복구할 수 없습니다.
+**Platform differences** — Windows opens a separate SFTP window. Linux has a collapsible file panel, per-host folder restoration, line numbers and Ctrl+H for replacement. Linux also provides Quick connect, Ctrl+Shift+F terminal search, and local port forwarding. Enter one rule per line, such as `8888:localhost:80`.
+
+## Move connections between computers
+
+1. Choose **HARBOR / SSH → Export connections**. Enter a separate password of at least eight characters twice. **Include saved server passwords** is off by default.
+2. Save the encrypted `.harbor` file. It contains hosts, groups, favorites and any saved forwarding rules and last folders. It excludes private keys and their paths, the app password, snippets and trusted host keys. A lost export password cannot be recovered.
+3. On either platform, select **Import connections**, open the file, enter its password and review the counts. Harbor skips entries with the same group, name, address, port, username and authentication method.
+4. Included passwords go into the destination system’s credential store. Reselect private keys in **Edit host**. Check forwarding rules and verify server fingerprints on the new computer.
+
+## Local data and updates
+
+Set an app password of at least eight characters under **Security** on Linux or **App password** on Windows to encrypt saved hosts and snippets. Losing that password prevents recovery. Linux **Lock** ends open connections and returns to the unlock screen.
+
+Linux stores data under `~/.local/share/harbor-ssh` or `$XDG_DATA_HOME/harbor-ssh`. Windows uses `%LOCALAPPDATA%\HarborSSH`. Close the app before backing up `vault.json` and `known_hosts`. Keep private keys and system credentials separately.
+
+Harbor checks GitHub for stable releases at startup and every four hours while running. Choose **Update** in the notification or **HARBOR / SSH → Install update**. Linux opens the package installer. Windows verifies the ZIP and installs it for the current user. Allow OS notifications for the notification button. Restart after installation to use the new version.
+
+## Build from source
+
+On Linux, install the dependencies listed in `packaging/build-linux.sh`, then run `./run.sh` or build the Debian package with `./packaging/build-linux.sh`. On Windows, use Python 3.12 x64 and run `.\packaging\build-windows.ps1` in PowerShell. Both builds write to `dist/` and include the guides for every supported language.

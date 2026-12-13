@@ -1,4 +1,5 @@
 """GTK editor for remote text files."""
+from i18n import tr
 import posixpath
 
 import gi
@@ -25,32 +26,32 @@ class RemoteEditor:
         location.set_selectable(True)
         location.set_line_wrap(True)
         bar.pack_start(location, True, True, 0)
-        find_button = button("찾기", self.show_search)
-        find_button.set_tooltip_text("찾기 (Ctrl+F)")
+        find_button = button(tr("찾기"), self.show_search)
+        find_button.set_tooltip_text(tr("찾기 (Ctrl+F)"))
         bar.pack_start(find_button, False, False, 0)
-        replace_button = button("바꾸기", lambda: self.show_search(replace=True))
-        replace_button.set_tooltip_text("바꾸기 (Ctrl+H)")
+        replace_button = button(tr("바꾸기"), lambda: self.show_search(replace=True))
+        replace_button.set_tooltip_text(tr("바꾸기 (Ctrl+H)"))
         bar.pack_start(replace_button, False, False, 0)
-        self.save_button = button("서버에 저장", self.save, "primary")
+        self.save_button = button(tr("서버에 저장"), self.save, "primary")
         bar.pack_start(self.save_button, False, False, 0)
         root.pack_start(bar, False, False, 0)
         self.search_bar = box()
-        self.search_entry = Gtk.Entry(placeholder_text="문서에서 찾기")
+        self.search_entry = Gtk.Entry(placeholder_text=tr("문서에서 찾기"))
         self.search_entry.connect("changed", lambda _: self.find_match(include_selection=True))
         self.search_entry.connect("activate", lambda _: self.find_match())
         self.search_bar.pack_start(self.search_entry, True, True, 0)
-        self.search_bar.pack_start(button("이전", lambda: self.find_match(backward=True)), False, False, 0)
-        self.search_bar.pack_start(button("다음", self.find_match), False, False, 0)
+        self.search_bar.pack_start(button(tr("이전"), lambda: self.find_match(backward=True)), False, False, 0)
+        self.search_bar.pack_start(button(tr("다음"), self.find_match), False, False, 0)
         self.search_feedback = label("", "muted")
         self.search_bar.pack_start(self.search_feedback, False, False, 0)
-        self.search_bar.pack_start(button("닫기", self.hide_search), False, False, 0)
+        self.search_bar.pack_start(button(tr("닫기"), self.hide_search), False, False, 0)
         self.search_bar.set_no_show_all(True)
         root.pack_start(self.search_bar, False, False, 0)
         self.replace_bar = box()
-        self.replace_entry = Gtk.Entry(placeholder_text="바꿀 문자열")
+        self.replace_entry = Gtk.Entry(placeholder_text=tr("바꿀 문자열"))
         self.replace_bar.pack_start(self.replace_entry, True, True, 0)
-        self.replace_bar.pack_start(button("바꾸기", self.replace_current), False, False, 0)
-        self.replace_bar.pack_start(button("모두 바꾸기", self.replace_all), False, False, 0)
+        self.replace_bar.pack_start(button(tr("바꾸기"), self.replace_current), False, False, 0)
+        self.replace_bar.pack_start(button(tr("모두 바꾸기"), self.replace_all), False, False, 0)
         self.replace_bar.set_no_show_all(True)
         root.pack_start(self.replace_bar, False, False, 0)
         self.buffer = GtkSource.Buffer()
@@ -61,7 +62,7 @@ class RemoteEditor:
         self.buffer.set_modified(False)
         self.buffer.connect("modified-changed", self.update_modified)
         root.pack_start(scroll(self.editor), True, True, 0)
-        self.status = label("Ctrl+S로 서버에 저장", "muted")
+        self.status = label(tr("Ctrl+S로 서버에 저장"), "muted")
         self.status.set_line_wrap(True)
         root.pack_start(self.status, False, False, 0)
         self.update_modified()
@@ -82,24 +83,24 @@ class RemoteEditor:
         self.saving = True
         self.editor.set_editable(False)
         self.update_modified()
-        self.status.set_text("서버에 저장 중…")
+        self.status.set_text(tr("서버에 저장 중…"))
 
         def ready(document, error=None):
             self.saving = False
             self.editor.set_editable(True)
             if error:
-                self.status.set_text(f"저장 실패 · {error}")
+                self.status.set_text(tr("저장 실패 · {0}", error))
             else:
                 self.document = document
                 self.buffer.set_modified(False)
-                self.status.set_text("서버에 저장했습니다.")
+                self.status.set_text(tr("서버에 저장했습니다."))
             self.update_modified()
 
         def saved(document):
-            self.browser.status.set_text("원격 파일 저장 완료")
+            self.browser.set_status(tr("원격 파일 저장 완료"))
             ready(document)
 
-        self.browser.run("서버에 저장 중…", lambda: self.document.save(self.browser.client, text),
+        self.browser.run(tr("서버에 저장 중…"), lambda: self.document.save(self.browser.client, text),
                          saved, lambda error: ready(None, error))
 
     def show_search(self, replace=False):
@@ -138,7 +139,7 @@ class RemoteEditor:
             if match is None:
                 match = self.buffer.get_start_iter().forward_search(query, flags)
         if match is None:
-            self.search_feedback.set_text("일치 항목 없음")
+            self.search_feedback.set_text(tr("일치 항목 없음"))
             return
         self.search_feedback.set_text("")
         self.buffer.select_range(*match)
@@ -165,7 +166,7 @@ class RemoteEditor:
     def replace_all(self):
         if self.prepare_replace():
             count = self.search_context.replace_all(self.replace_entry.get_text(), -1)
-            self.search_feedback.set_text(f"{count:,}개 바꿈" if count else "일치 항목 없음")
+            self.search_feedback.set_text(tr("{0:,}개 바꿈", count) if count else tr("일치 항목 없음"))
 
     def on_key(self, _, event):
         key = Gdk.keyval_to_lower(event.keyval)
@@ -193,5 +194,5 @@ class RemoteEditor:
         if self.saving:
             return True
         if self.buffer.get_modified():
-            return not notice(self.window, "편집기 닫기", "저장하지 않은 변경을 버리시겠습니까?", True)
+            return not notice(self.window, tr("편집기 닫기"), tr("저장하지 않은 변경을 버리시겠습니까?"), True)
         return False

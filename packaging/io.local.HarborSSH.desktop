@@ -2,6 +2,8 @@
 Type=Application
 Name=Harbor SSH
 Comment=SSH and SFTP client
+Comment[ko]=SSH 및 SFTP 클라이언트
+Comment[ja]=SSH・SFTP クライアント
 Exec=harbor-ssh
 Icon=harbor-ssh
 Terminal=false

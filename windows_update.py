@@ -1,4 +1,5 @@
 """Per-user Windows installation and native notification activation."""
+from i18n import tr
 import ctypes
 import json
 import os
@@ -98,10 +99,10 @@ def notification_xml(version, token):
     toast = ElementTree.Element("toast", {"activationType": "protocol", "launch": url})
     visual = ElementTree.SubElement(toast, "visual")
     binding = ElementTree.SubElement(visual, "binding", {"template": "ToastGeneric"})
-    ElementTree.SubElement(binding, "text").text = "Harbor SSH 업데이트"
-    ElementTree.SubElement(binding, "text").text = f"v{version}을 설치할 수 있습니다."
+    ElementTree.SubElement(binding, "text").text = tr("Harbor SSH 업데이트")
+    ElementTree.SubElement(binding, "text").text = tr("v{0}을 설치할 수 있습니다.", version)
     actions = ElementTree.SubElement(toast, "actions")
-    ElementTree.SubElement(actions, "action", {"content": "업데이트", "arguments": url,
+    ElementTree.SubElement(actions, "action", {"content": tr("업데이트"), "arguments": url,
                                                 "activationType": "protocol"})
     return ElementTree.tostring(toast, encoding="unicode")
 
@@ -134,7 +135,7 @@ def install_lock():
         try:
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError as error:
-            raise ValueError("다른 업데이트 설치가 진행 중입니다.") from error
+            raise ValueError(tr("다른 업데이트 설치가 진행 중입니다.")) from error
         try:
             yield
         finally:
@@ -145,10 +146,10 @@ def install_lock():
 def claim_offer(uri):
     match = re.fullmatch(rf"{SCHEME}://install/([0-9a-f]{{48}})/?", uri)
     if not match:
-        raise ValueError("유효하지 않은 업데이트 알림입니다.")
+        raise ValueError(tr("유효하지 않은 업데이트 알림입니다."))
     offer = json.loads(OFFER.read_text(encoding="utf-8"))
     if not secrets.compare_digest(offer["token"], match.group(1)):
-        raise ValueError("만료된 업데이트 알림입니다.")
+        raise ValueError(tr("만료된 업데이트 알림입니다."))
     version_number(offer["version"])
     OFFER.unlink()
     return offer["version"]
@@ -166,15 +167,15 @@ def unpack_package(archive, target):
                     name in ("", ".", "..") or name.endswith((".", " ")) or
                     re.search(r'[\\:*?"<>|\x00-\x1f]', name) or PureWindowsPath(name).is_reserved()
                     for name in parts) or stat.S_ISLNK(entry.external_attr >> 16)):
-                raise ValueError("ZIP에 허용되지 않는 경로가 있습니다.")
+                raise ValueError(tr("ZIP에 허용되지 않는 경로가 있습니다."))
             key = "/".join(parts).casefold()
             if key in seen:
-                raise ValueError("ZIP에 중복 경로가 있습니다.")
+                raise ValueError(tr("ZIP에 중복 경로가 있습니다."))
             seen.add(key)
             files += 1
             size += entry.file_size
             if files > 20000 or size > UNPACKED_LIMIT:
-                raise ValueError("Windows 업데이트의 압축 해제 한도가 초과되었습니다.")
+                raise ValueError(tr("Windows 업데이트의 압축 해제 한도가 초과되었습니다."))
             destination = target.joinpath(*parts[1:])
             if entry.is_dir():
                 destination.mkdir(parents=True, exist_ok=True)
@@ -189,7 +190,7 @@ def smoke_test(executable, version, receipt):
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45,
                             env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
     if result.returncode or not receipt.is_file() or receipt.read_text(encoding="utf-8") != version:
-        raise ValueError("설치한 Windows 실행 파일을 시작할 수 없습니다.")
+        raise ValueError(tr("설치한 Windows 실행 파일을 시작할 수 없습니다."))
 
 
 def install_locked(update):
@@ -197,7 +198,7 @@ def install_locked(update):
     if current and version_number(current) >= version_number(update.version):
         return current
     if update.platform != "windows":
-        raise ValueError("Windows용 업데이트 패키지가 아닙니다.")
+        raise ValueError(tr("Windows용 업데이트 패키지가 아닙니다."))
     destination = installed_exe(update.version).parent
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".install-", dir=destination.parent) as work:
@@ -210,7 +211,7 @@ def install_locked(update):
         executable = package / APP_EXE
         version_file = package / "_internal" / "VERSION"
         if not executable.is_file() or not version_file.is_file() or version_file.read_text().strip() != update.version:
-            raise ValueError("Windows 패키지의 버전 또는 실행 파일을 확인할 수 없습니다.")
+            raise ValueError(tr("Windows 패키지의 버전 또는 실행 파일을 확인할 수 없습니다."))
         smoke_test(executable, update.version, work / "started.txt")
         receipt_name = ".harbor-package-sha256"
         (package / receipt_name).write_text(update.sha256, encoding="ascii")
@@ -218,7 +219,7 @@ def install_locked(update):
             # A previous run may have stopped after moving the directory.
             receipt = destination / receipt_name
             if not receipt.is_file() or receipt.read_text(encoding="ascii") != update.sha256:
-                raise ValueError("같은 버전의 설치 폴더를 검증할 수 없습니다.")
+                raise ValueError(tr("같은 버전의 설치 폴더를 검증할 수 없습니다."))
             smoke_test(destination / APP_EXE, update.version, work / "existing.txt")
         else:
             package.rename(destination)
@@ -239,7 +240,7 @@ def install_from_notification(current, uri):
             return installed
         update = latest_update(current, "x64", "windows")
         if update is None or update.version != offered:
-            raise ValueError("알림의 버전이 더 이상 최신 릴리스가 아닙니다. 앱에서 다시 확인하세요.")
+            raise ValueError(tr("알림의 버전이 더 이상 최신 릴리스가 아닙니다. 앱에서 다시 확인하세요."))
         return install_locked(update)
 
 

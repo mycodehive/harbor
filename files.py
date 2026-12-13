@@ -1,4 +1,6 @@
 """SFTP workspace with background I/O and atomic downloads."""
+import i18n
+from i18n import tr
 import os
 import posixpath
 import stat
@@ -23,23 +25,23 @@ class FileBrowser:
         self.pending_item = None
         self.page = margins(box(True, 12), 18)
         bar = box()
-        self.path = Gtk.Entry(text=".", placeholder_text="원격 경로")
+        self.path = Gtk.Entry(text=".", placeholder_text=tr("원격 경로"))
         self.path.connect("activate", lambda _: self.refresh(self.path.get_text()))
-        bar.pack_start(button("상위", lambda: self.refresh(posixpath.dirname(self.cwd) or "/")), False, False, 0)
+        bar.pack_start(button(tr("상위"), lambda: self.refresh(posixpath.dirname(self.cwd) or "/")), False, False, 0)
         bar.pack_start(self.path, True, True, 0)
-        bar.pack_start(button("새로고침", lambda: self.refresh(self.path.get_text())), False, False, 0)
+        bar.pack_start(button(tr("새로고침"), lambda: self.refresh(self.path.get_text())), False, False, 0)
         self.page.pack_start(bar, False, False, 0)
         actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
                               column_spacing=4, row_spacing=4, min_children_per_line=2)
         for caption, action in (
-            ("편집", self.edit_selected), ("업로드", self.upload), ("다운로드", self.download), ("새 폴더", self.mkdir),
-            ("이름 변경", self.rename), ("삭제", self.delete),
+            (tr("편집"), self.edit_selected), (tr("업로드"), self.upload), (tr("다운로드"), self.download), (tr("새 폴더"), self.mkdir),
+            (tr("이름 변경"), self.rename), (tr("삭제"), self.delete),
         ):
             actions.add(button(caption, action))
         self.page.pack_start(actions, False, False, 0)
         self.rows = Gtk.TreeStore(str, str, str, int, str)
         self.listing = Gtk.TreeView(model=self.rows)
-        for index, name in enumerate(("이름", "유형", "크기")):
+        for index, name in enumerate((tr("이름"), tr("유형"), tr("크기"))):
             column = Gtk.TreeViewColumn(name, Gtk.CellRendererText(), text=index)
             column.set_expand(index == 0)
             self.listing.append_column(column)
@@ -55,6 +57,26 @@ class FileBrowser:
         self.controls = bar, actions, self.listing
 
         self.connect(secret, retry_password)
+
+    def set_status(self, text):
+        self.status_message = text
+        self.status.set_text(text)
+
+    def translate(self):
+        self.path.set_placeholder_text(tr("원격 경로"))
+        self.set_status(i18n.current(self.status_message))
+        for column, name in zip(self.listing.get_columns(), (tr("이름"), tr("유형"), tr("크기"))):
+            column.set_title(name)
+
+        def update_row(model, path, it):
+            mode, remote = model.get(it, 3, 4)
+            if remote:
+                kind = tr("폴더") if stat.S_ISDIR(mode) else tr("링크") if stat.S_ISLNK(mode) else tr("파일")
+                model.set_value(it, 1, kind)
+            else:
+                model.set_value(it, 0, tr("빈 폴더") if mode == -1 else tr("하위 폴더 읽는 중…"))
+
+        self.rows.foreach(update_row)
 
     def connect(self, secret, retry_password=None):
         def open_connection():
@@ -75,7 +97,7 @@ class FileBrowser:
                 if result is not None:
                     self.connect(result)
 
-        self.run("서버 연결 중…", open_connection, self.show_dir, failed if retry_password else None)
+        self.run(tr("서버 연결 중…"), open_connection, self.show_dir, failed if retry_password else None)
 
     def publish_transport(self, transport):
         self.transport = transport
@@ -88,8 +110,8 @@ class FileBrowser:
 
         def ask():
             if not self.closed.is_set():
-                approved.append(notice(self.window, "서버 키 확인", fingerprint +
-                                       "\n관리자에게 확인한 지문과 일치하면 승인하세요.", True))
+                approved.append(notice(self.window, tr("서버 키 확인"), fingerprint +
+                                       tr("\n관리자에게 확인한 지문과 일치하면 승인하세요."), True))
             done.set()
 
         GLib.idle_add(ask)
@@ -109,7 +131,7 @@ class FileBrowser:
             widget.set_sensitive(False)
         self.progress.set_fraction(0)
         self.progress.set_text("")
-        self.status.set_text(status)
+        self.set_status(status)
 
         def finish(result, error):
             self.busy = False
@@ -118,7 +140,7 @@ class FileBrowser:
             for widget in self.controls:
                 widget.set_sensitive(self.client is not None)
             if error:
-                self.status.set_text(f"오류 · {str(error) or type(error).__name__}")
+                self.set_status(tr("오류 · {0}", str(error) or type(error).__name__))
                 if failed:
                     failed(error)
             else:
@@ -145,7 +167,7 @@ class FileBrowser:
         self.path.set_text(self.cwd)
         self.rows.clear()
         self.add_entries(None, self.cwd, entries)
-        self.status.set_text(f"{len(entries):,}개 항목")
+        self.set_status(tr("{0:,}개 항목", len(entries)))
         if self.remember_path:
             self.remember_path(self.cwd)
 
@@ -156,11 +178,11 @@ class FileBrowser:
                 continue
             mode = entry.st_mode or 0
             folder = stat.S_ISDIR(mode)
-            kind = "폴더" if folder else "링크" if stat.S_ISLNK(mode) else "파일"
+            kind = tr("폴더") if folder else tr("링크") if stat.S_ISLNK(mode) else tr("파일")
             size = "" if folder else f"{entry.st_size or 0:,} B"
             row = self.rows.append(parent, (name, kind, size, mode, posixpath.join(directory, name)))
             if folder:
-                self.rows.append(row, ("하위 폴더 읽는 중…", "", "", 0, ""))
+                self.rows.append(row, (tr("하위 폴더 읽는 중…"), "", "", 0, ""))
 
     def expand(self, _, row, tree_path):
         directory = self.rows[row][4]
@@ -172,16 +194,16 @@ class FileBrowser:
             previous = self.rows.iter_n_children(row)
             self.add_entries(row, directory, entries)
             if self.rows.iter_n_children(row) == previous:
-                self.rows.append(row, ("빈 폴더", "", "", 0, ""))
+                self.rows.append(row, (tr("빈 폴더"), "", "", -1, ""))
             for _ in range(previous):
                 self.rows.remove(self.rows.iter_children(row))
-            self.status.set_text(f"{len(entries):,}개 항목 · {directory}")
+            self.set_status(tr("{0:,}개 항목 · {1}", len(entries), directory))
 
-        self.run("하위 폴더 읽는 중…", lambda: self.read_dir(directory), show)
+        self.run(tr("하위 폴더 읽는 중…"), lambda: self.read_dir(directory), show)
 
     def refresh(self, path):
         if path:
-            self.run("폴더 읽는 중…", lambda: self.read_dir(path), self.show_dir)
+            self.run(tr("폴더 읽는 중…"), lambda: self.read_dir(path), self.show_dir)
 
     def selected(self):
         model, row = self.listing.get_selection().get_selected()
@@ -198,11 +220,11 @@ class FileBrowser:
         path, _ = self.selected()
         menu = Gtk.Menu()
         for caption, enabled, action in (
-            ("복사", bool(path), lambda: self.queue_item(path, move=False)),
-            ("붙여넣기", self.pending_item is not None,
+            (tr("복사"), bool(path), lambda: self.queue_item(path, move=False)),
+            (tr("붙여넣기"), self.pending_item is not None,
              lambda: self.paste_item(self.selected_directory())),
-            ("이동", bool(path), lambda: self.queue_item(path, move=True)),
-            ("경로 복사", bool(path), lambda: self.copy_path(path)),
+            (tr("이동"), bool(path), lambda: self.queue_item(path, move=True)),
+            (tr("경로 복사"), bool(path), lambda: self.copy_path(path)),
         ):
             item = Gtk.MenuItem(label=caption)
             item.set_sensitive(enabled)
@@ -215,16 +237,16 @@ class FileBrowser:
 
     def queue_item(self, path, move):
         self.pending_item = path, move
-        verb = "이동" if move else "복사"
-        self.status.set_text(f"{verb}할 항목 · {path}\n대상 폴더에서 붙여넣기를 선택하세요.")
+        verb = tr("이동") if move else tr("복사")
+        self.set_status(tr("{0}할 항목 · {1}\n대상 폴더에서 붙여넣기를 선택하세요.", verb, path))
 
     def copy_path(self, path):
         Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(path, -1)
-        self.status.set_text(f"경로 복사 완료 · {path}")
+        self.set_status(tr("경로 복사 완료 · {0}", path))
 
     def paste_item(self, directory):
         source, move = self.pending_item
-        verb = "이동" if move else "복사"
+        verb = tr("이동") if move else tr("복사")
 
         def completed(result):
             folder, destination = result
@@ -233,12 +255,12 @@ class FileBrowser:
 
             def show(listing):
                 self.show_dir(listing)
-                self.status.set_text(f"{verb} 완료 · {destination}")
+                self.set_status(tr("{0} 완료 · {1}", verb, destination))
 
-            self.run("대상 폴더 읽는 중…", lambda: self.read_dir(folder), show,
-                     lambda error: self.status.set_text(f"{verb} 완료 · {destination}\n목록을 불러오지 못했습니다: {error}"))
+            self.run(tr("대상 폴더 읽는 중…"), lambda: self.read_dir(folder), show,
+                     lambda error: self.set_status(tr("{0} 완료 · {1}\n목록을 불러오지 못했습니다: {2}", verb, destination, error)))
 
-        self.run(f"{verb} 중…", lambda: paste_remote(self.client, source, directory, move, self.closed.is_set), completed)
+        self.run(tr("{0} 중…", verb), lambda: paste_remote(self.client, source, directory, move, self.closed.is_set), completed)
 
     def selected_directory(self):
         remote, mode = self.selected()
@@ -269,13 +291,13 @@ class FileBrowser:
 
         def show(result):
             if isinstance(result, RemoteText):
-                self.status.set_text(result.path)
+                self.set_status(result.path)
                 RemoteEditor(self, result)
             else:
                 self.show_dir(result)
 
-        self.run("원격 파일 읽는 중…", read, show,
-                 lambda error: notice(self.window, "파일 열기 실패", error))
+        self.run(tr("원격 파일 읽는 중…"), read, show,
+                 lambda error: notice(self.window, tr("파일 열기 실패"), error))
 
     def progress_callback(self, current, total):
         if self.closed.is_set():
@@ -292,7 +314,7 @@ class FileBrowser:
         if not remote or stat.S_ISDIR(mode):
             return
         name = posixpath.basename(remote)
-        destination = choose(self.window, "다운로드 위치", Gtk.FileChooserAction.SAVE, name)
+        destination = choose(self.window, tr("다운로드 위치"), Gtk.FileChooserAction.SAVE, name)
         if not destination:
             return
         def work():
@@ -305,10 +327,10 @@ class FileBrowser:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
 
-        self.run("다운로드 중…", work, lambda _: self.status.set_text(f"다운로드 완료 · {name}"))
+        self.run(tr("다운로드 중…"), work, lambda _: self.set_status(tr("다운로드 완료 · {0}", name)))
 
     def upload(self):
-        local = choose(self.window, "업로드할 파일", Gtk.FileChooserAction.OPEN)
+        local = choose(self.window, tr("업로드할 파일"), Gtk.FileChooserAction.OPEN)
         if not local:
             return
         name = os.path.basename(local)
@@ -333,32 +355,32 @@ class FileBrowser:
                     raise
             return self.read_dir(self.cwd)
 
-        self.run("업로드 중…", work, self.show_dir)
+        self.run(tr("업로드 중…"), work, self.show_dir)
 
     def valid_name(self, title, initial=""):
-        result = fields(self.window, title, [("이름", initial, "text")])
+        result = fields(self.window, title, [(tr("이름"), initial, "text")])
         if result:
             name = result[0]
             if name and name not in (".", "..") and "/" not in name:
                 return name
-            notice(self.window, "이름을 확인하세요", "슬래시 없이 파일 또는 폴더 이름을 입력하세요.")
+            notice(self.window, tr("이름을 확인하세요"), tr("슬래시 없이 파일 또는 폴더 이름을 입력하세요."))
         return None
 
     def mutate(self, action):
         def work():
             action()
             return self.read_dir(self.cwd)
-        self.run("원격 폴더 업데이트 중…", work, self.show_dir)
+        self.run(tr("원격 폴더 업데이트 중…"), work, self.show_dir)
 
     def mkdir(self):
-        name = self.valid_name("새 원격 폴더")
+        name = self.valid_name(tr("새 원격 폴더"))
         if name:
             path = posixpath.join(self.selected_directory(), name)
             self.mutate(lambda: self.client.mkdir(path))
 
     def rename(self):
         old, _ = self.selected()
-        new = self.valid_name("원격 항목 이름 변경", posixpath.basename(old)) if old else None
+        new = self.valid_name(tr("원격 항목 이름 변경"), posixpath.basename(old)) if old else None
         if new:
             destination = posixpath.join(posixpath.dirname(old), new)
             if destination != old:
@@ -366,6 +388,6 @@ class FileBrowser:
 
     def delete(self):
         path, mode = self.selected()
-        if path and notice(self.window, "원격 항목 삭제", path + "\n빈 폴더와 파일을 삭제할 수 있습니다.", True):
+        if path and notice(self.window, tr("원격 항목 삭제"), path + tr("\n빈 폴더와 파일을 삭제할 수 있습니다."), True):
             operation = self.client.rmdir if stat.S_ISDIR(mode) else self.client.remove
             self.mutate(lambda: operation(path))

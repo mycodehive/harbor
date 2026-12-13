@@ -86,15 +86,16 @@ class Vault:
 
     def change_group(self, original=None, name=None):
         """Update the group list and affected host profiles in one vault write."""
+        from i18n import tr
         names = self.group_names()
         if original is not None and original not in names:
-            raise ValueError("그룹을 찾을 수 없습니다.")
+            raise ValueError(tr("그룹을 찾을 수 없습니다."))
         if name is not None:
             name = name.strip()
             if not name or any(ord(char) < 32 for char in name):
-                raise ValueError("그룹 이름을 입력하세요.")
+                raise ValueError(tr("그룹 이름을 입력하세요."))
             if any(existing != original and existing.casefold() == name.casefold() for existing in names):
-                raise ValueError("이미 같은 이름의 그룹이 있습니다.")
+                raise ValueError(tr("이미 같은 이름의 그룹이 있습니다."))
         if original is None and name is None:
             return
         before = self.data

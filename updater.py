@@ -1,4 +1,5 @@
 """Discover and verify Harbor SSH Debian packages from GitHub Releases."""
+from i18n import tr
 import hashlib
 import json
 import os
@@ -33,7 +34,7 @@ class Update:
 def version_number(version):
     match = re.fullmatch(r"v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})", version)
     if not match:
-        raise ValueError(f"지원하지 않는 버전 형식입니다 · {version}")
+        raise ValueError(tr("지원하지 않는 버전 형식입니다 · {0}", version))
     return tuple(map(int, match.groups()))
 
 
@@ -48,7 +49,7 @@ def latest_update(current, architecture, platform="linux"):
             return None
         raise
     if len(metadata) > RELEASE_METADATA_LIMIT:
-        raise ValueError("릴리스 정보가 너무 큽니다.")
+        raise ValueError(tr("릴리스 정보가 너무 큽니다."))
     release = json.loads(metadata)
     if release.get("draft") or release.get("prerelease"):
         return None
@@ -61,7 +62,7 @@ def latest_update(current, architecture, platform="linux"):
     elif platform == "windows":
         filename = f"harbor-ssh-{version}-windows-{architecture}.zip"
     else:
-        raise ValueError("지원하지 않는 업데이트 플랫폼입니다.")
+        raise ValueError(tr("지원하지 않는 업데이트 플랫폼입니다."))
     expected_url = f"{RELEASES}/download/{tag}/{filename}"
     for asset in release.get("assets", ()):
         if asset.get("name") != filename or asset.get("state") != "uploaded":
@@ -71,7 +72,7 @@ def latest_update(current, architecture, platform="linux"):
         if (asset.get("browser_download_url") != expected_url
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
                 or type(size) is not int or not 0 < size <= PACKAGE_LIMIT):
-            raise ValueError("GitHub 패키지의 다운로드 정보 또는 체크섬이 올바르지 않습니다.")
+            raise ValueError(tr("GitHub 패키지의 다운로드 정보 또는 체크섬이 올바르지 않습니다."))
         return Update(version, architecture, filename, expected_url, digest.removeprefix("sha256:"), size, platform)
     return None
 
@@ -88,15 +89,15 @@ def fetch_package(update, destination):
         origin = urlsplit(response.geturl())
         if origin.scheme != "https" or not (origin.hostname == "github.com"
                                              or (origin.hostname or "").endswith(".githubusercontent.com")):
-            raise ValueError("GitHub에서 제공한 패키지 주소를 확인할 수 없습니다.")
+            raise ValueError(tr("GitHub에서 제공한 패키지 주소를 확인할 수 없습니다."))
         while chunk := response.read(128 * 1024):
             count += len(chunk)
             if count > update.size:
-                raise ValueError("다운로드한 패키지 크기가 릴리스 정보와 다릅니다.")
+                raise ValueError(tr("다운로드한 패키지 크기가 릴리스 정보와 다릅니다."))
             digest.update(chunk)
             output.write(chunk)
     if count != update.size or digest.hexdigest() != update.sha256:
-        raise ValueError("다운로드한 패키지의 SHA-256 검증에 실패했습니다.")
+        raise ValueError(tr("다운로드한 패키지의 SHA-256 검증에 실패했습니다."))
 
 
 def download(update):
@@ -113,7 +114,7 @@ def download(update):
             actual = subprocess.check_output(["/usr/bin/dpkg-deb", "-f", scratch, field],
                                              text=True, timeout=8).strip()
             if actual != expected:
-                raise ValueError(f"다운로드한 패키지의 {field} 값이 올바르지 않습니다.")
+                raise ValueError(tr("다운로드한 패키지의 {0} 값이 올바르지 않습니다.", field))
         os.replace(scratch, destination)
         return destination
     finally:

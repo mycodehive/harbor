@@ -9,3 +9,4 @@ __pycache__/
 id_*
 known_hosts
 vault.json
+*.harbor

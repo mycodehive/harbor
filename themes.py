@@ -75,3 +75,8 @@ def home_text(host, hosts):
     if hosts:
         return tr("어디에 접속할까요?"), tr("호스트를 더블클릭하면 SSH로 연결됩니다.")
     return tr("첫 호스트를 추가하세요"), tr("새 연결을 등록하거나 접속 정보를 가져오세요.")
+
+
+def host_tab_title(name):
+    """Keep the entire tab caption, including the ellipsis, within 12 characters."""
+    return name if len(name) <= 12 else name[:11] + "…"

@@ -4,12 +4,16 @@
 
 Harbor SSH is a desktop SSH and SFTP client for Linux Mint and Windows. Organize servers into groups, run commands across open terminals, and edit remote files directly from a session.
 
-## Install v0.1.7
+## Workspace · v0.1.8
 
-Download the package for your system from [GitHub Releases](https://github.com/mycodehive/harbor/releases/tag/v0.1.7). The release includes SHA256SUMS for both downloads.
+Press Ctrl+K, type a saved host and press Enter for the first match. Drag tabs or right-click to duplicate, reconnect, close or close others. Ctrl+Shift+F searches terminal output (Linux scrollback or the Windows results window). Command history starts reverse search in compatible shells at the prompt (Ctrl+R). SSH keepalives run every 30 seconds. After a lost connection, Harbor retries after 3, 6 and 12 seconds. A new shell does not restore running commands. In Remote files select a file or folder and use the arrow buttons between the local and remote directories. Existing entries and symbolic links stop the copy.
 
-- **Linux Mint 22.x or Ubuntu 24.04, x86-64** — In the download directory, run `sudo apt install ./harbor-ssh_0.1.7_amd64.deb`. Open **Harbor SSH** from the applications menu.
-- **Windows 10 or 11, x64** — Extract the entire `harbor-ssh-0.1.7-windows-x64.zip` archive. Run `Harbor-SSH.exe` with its accompanying files in place. The executable is unsigned.
+## Install v0.1.8
+
+Download the package for your system from [GitHub Releases](https://github.com/mycodehive/harbor/releases/tag/v0.1.8). The release includes SHA256SUMS for both downloads.
+
+- **Linux Mint 22.x or Ubuntu 24.04, x86-64** — In the download directory, run `sudo apt install ./harbor-ssh_0.1.8_amd64.deb`. Open **Harbor SSH** from the applications menu.
+- **Windows 10 or 11, x64** — Extract the entire `harbor-ssh-0.1.8-windows-x64.zip` archive. Run `Harbor-SSH.exe` with its accompanying files in place. The executable is unsigned.
 
 **Switch to English** by opening **HARBOR / SSH → 언어 / Language → English**. The first launch uses Korean. Changing the language keeps your connections open and takes effect immediately. Harbor remembers your choice. Host names, groups, snippets and server output stay as entered. System dialogs may use the OS language.
 
@@ -24,6 +28,10 @@ Use **Theme** to choose Clear Bay, Fresh Leaves, Sand or Evening Harbor. The cho
 Use **Manage groups** to separate personal and work servers. Deleting a group moves its hosts to **Ungrouped**. Search by host name, address or group. Right-click a host to edit, duplicate, favorite or connect to it.
 
 ## Work in terminals
+
+Opening or selecting an SSH tab puts the cursor in the terminal. Tab names show up to 12 characters, including the ellipsis. The full host name appears above the terminal.
+
+Below the host name, **CPU**, **RAM** and **DISK** show server-wide usage every three seconds on Linux and macOS hosts. CPU covers all cores and needs two samples. Disk usage combines local filesystems by capacity. A dash means the reading is unavailable. Each tab runs read-only queries on a separate channel of the same SSH connection.
 
 - Click a **Snippet** to insert it into the active SSH terminal. Press Enter to run it. With no active terminal, Harbor copies the command to the clipboard.
 - **Run on all tabs** sends a command to the current shell in every connected SSH tab. Check that each shell is at an empty prompt before submitting. Output stays in each tab. Sending just `clear` clears each display and moves the prompt to the first line.

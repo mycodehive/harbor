@@ -9,7 +9,7 @@ import threading
 
 from remote_editor import RemoteEditor
 from remote_text import RemoteText
-from remote_transfer import paste_remote
+from remote_transfer import paste_remote, local_entries, transfer_item
 from transport import open_sftp
 from ui import Gdk, Gtk, GLib, box, button, choose, fields, label, margins, notice, scroll
 
@@ -48,7 +48,25 @@ class FileBrowser:
         self.listing.connect("button-press-event", self.context_menu)
         self.listing.connect("row-activated", self.activate)
         self.listing.connect("row-expanded", self.expand)
-        self.page.pack_start(scroll(self.listing), True, True, 0)
+        panes = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, wide_handle=True)
+        local = box(True, 4)
+        self.local_path = Gtk.Entry()
+        self.local_path.connect("activate", lambda entry: self.browse(entry.get_text()))
+        local.pack_start(self.local_path, False, False, 0)
+        self.local_rows = Gtk.ListStore(str)
+        self.local = Gtk.TreeView(model=self.local_rows)
+        self.local.append_column(Gtk.TreeViewColumn(tr("로컬 파일"), Gtk.CellRendererText(), text=0))
+        self.local.connect("row-activated", self.open_local)
+        local.pack_start(scroll(self.local), True, True, 0)
+        local.pack_start(button(tr("업로드 →"), lambda: self.transfer(True)), False, False, 0)
+        right = box(True, 4)
+        right.pack_start(scroll(self.listing), True, True, 0)
+        right.pack_start(button(tr("← 다운로드"), lambda: self.transfer(False)), False, False, 0)
+        panes.pack1(local, True, True)
+        panes.pack2(right, True, True)
+        panes.set_position(230)
+        self.page.pack_start(panes, True, True, 0)
+        self.browse("~")
         self.status = label("", "muted")
         self.status.set_line_wrap(True)
         self.page.pack_start(self.status, False, False, 0)
@@ -58,11 +76,46 @@ class FileBrowser:
 
         self.connect(secret, retry_password)
 
+    def browse(self, path):
+        try:
+            self.folder, self.entries = local_entries(path)
+        except OSError as exc:
+            notice(self.window, tr("로컬 파일"), exc)
+            return
+        self.local_path.set_text(str(self.folder))
+        self.local_rows.clear()
+        for index, item in enumerate(self.entries):
+            self.local_rows.append([".." if not index else item.name + ("/" if item.is_dir() else "")])
+
+    def open_local(self, view, path, column):
+        item = self.entries[path.get_indices()[0]]
+        if item.is_dir():
+            self.browse(item)
+
+    def transfer(self, upload):
+        if self.busy or not self.client or not hasattr(self, "folder"):
+            return
+        local, remote = self.folder, self.selected()[0]
+        if upload:
+            model, row = self.local.get_selection().get_selected()
+            if not row or not model.get_path(row).get_indices()[0]:
+                return
+            local = self.entries[model.get_path(row).get_indices()[0]]
+            remote = self.cwd
+        if not remote:
+            return
+        def complete(_):
+            self.browse(self.folder)
+            self.refresh(self.cwd)
+        self.run(tr("업로드 중…") if upload else tr("다운로드 중…"),
+                 lambda: transfer_item(self.client, local, remote, upload, self.closed.is_set), complete)
+
     def set_status(self, text):
         self.status_message = text
         self.status.set_text(text)
 
     def translate(self):
+        self.local.get_column(0).set_title(tr("로컬 파일"))
         self.path.set_placeholder_text(tr("원격 경로"))
         self.set_status(i18n.current(self.status_message))
         for column, name in zip(self.listing.get_columns(), (tr("이름"), tr("유형"), tr("크기"))):

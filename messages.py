@@ -304,3 +304,13 @@ MESSAGES = {
     "언어": ("Language", "表示言語"),
     "언어 설정을 저장하지 못했습니다.": ("Could not save the language setting.", "言語設定を保存できませんでした。"),
 }
+
+MESSAGES.update({
+    '명령어 기록': ('Command history', 'コマンド履歴'),
+    '재접속': ('Reconnect', '再接続'),
+    '재접속 대기 · {0}초 ({1}/3)': ('Reconnecting in {0}s ({1}/3)', '{0}秒後に再接続 ({1}/3)'),
+    '다른 탭 닫기': ('Close other tabs', '他のタブを閉じる'),
+    '로컬 파일': ('Local files', 'ローカルファイル'),
+    '업로드 →': ('Upload →', 'アップロード →'),
+    '← 다운로드': ('← Download', '← ダウンロード'),
+})

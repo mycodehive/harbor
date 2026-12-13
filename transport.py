@@ -23,7 +23,7 @@ def ssh_command(host, control_path=None):
         "-o", "GlobalKnownHostsFile=/dev/null",
         "-o", f'UserKnownHostsFile="{known_file}"',
         "-o", "StrictHostKeyChecking=ask",
-        "-o", "ConnectTimeout=12", "-o", "ServerAliveInterval=30",
+        "-o", "ConnectTimeout=12", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
         "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
         "-p", str(host["port"]), "-l", host["user"],
     ]
@@ -55,6 +55,12 @@ def open_ssh_transport(host, secret, confirm, publish):
     address, port = host["address"], host["port"]
     name = address if port == 22 else f"[{address}]:{port}"
     sock = socket.create_connection((address, port), timeout=12)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        if hasattr(socket, "SIO_KEEPALIVE_VALS"):
+            sock.ioctl(socket.SIO_KEEPALIVE_VALS, (1, 30000, 5000))
+    except OSError:
+        pass  # SSH keepalives still run if the OS rejects custom TCP intervals.
     transport = paramiko.Transport(sock)
     try:
         publish(transport)

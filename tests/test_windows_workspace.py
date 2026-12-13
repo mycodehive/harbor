@@ -44,11 +44,20 @@ class WindowsWorkspaceTests(unittest.TestCase):
                     self.assertEqual(menu.entrycget("end", "label"), "終了")
                     self.assertEqual(workspace.sidebar.tab(0, "text"), "ホスト")
                     self.assertEqual(workspace.tabs.tab(0, "text"), "ホーム")
+                    terminal_menu = app.CaptionMenu(root, tearoff=False)
+                    terminal_menu.add_command(label="Copy", command=lambda: None)
+                    file_menu = app.CaptionMenu(root, tearoff=False)
+                    file_menu.add_command(label="Open", command=lambda: None)
+                    workspace.register_menu(terminal_menu)
+                    workspace.register_menu(file_menu)
                     for key, palette in themes.THEMES.items():
                         workspace.apply_theme(themes.save(key))
                         root.update_idletasks()
                         self.assertEqual(workspace.scene.cget("bg"), palette.panel)
                         self.assertEqual(themes.current(), palette)
+                        for popup in (workspace.app_menu, workspace.host_menu, terminal_menu, file_menu):
+                            self.assertEqual(str(popup.cget("foreground")), palette.ink)
+                            self.assertEqual(str(popup.cget("activeforeground")), palette.accent)
                     workspace.vault.data["hosts"] = [
                         dict(id="1", name="서버", address="test.local", user="qa", port=22, auth="password")
                     ]

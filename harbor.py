@@ -16,6 +16,7 @@ import credentials
 import updater
 import profiles
 import themes
+import server_usage
 from gi.repository import GObject
 from batch_commands import shell_prompt_note, terminal_input
 from snippets import snippet_input
@@ -49,13 +50,22 @@ class TerminalSession:
         self.status = label("", "muted")
         self.status.set_ellipsize(Pango.EllipsizeMode.END)
         self.set_status(tr("연결 중…"))
-        toolbar.pack_start(self.status, True, True, 0)
+        self.monitor = None
+        self.usage = label(server_usage.EMPTY, "muted")
+        summary = box(True, 2)
+        summary.pack_start(self.status, False, False, 0)
+        summary.pack_start(self.usage, False, False, 0)
+        toolbar.pack_start(summary, True, True, 0)
         self.terminal = Vte.Terminal()
+        padding = Gtk.CssProvider()
+        padding.load_from_data(b"* { padding-left: 4pt; }")
+        self.terminal.get_style_context().add_provider(padding, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        self.terminal.connect("map", lambda *_: GLib.idle_add(self.focus_if_visible))
         if show_files:
             self.files_button = button(tr("원격 파일"), lambda: self.toggle_files(show_files), "primary")
             toolbar.pack_start(self.files_button, False, False, 0)
         for caption, action in (
-            (tr("검색"), self.search), (tr("복사"), self.copy), (tr("붙여넣기"), self.paste),
+            (tr("명령어 기록"), self.history), (tr("검색"), self.search), (tr("복사"), self.copy), (tr("붙여넣기"), self.paste),
             (tr("글자 −"), lambda: self.zoom(-0.1)), (tr("글자 +"), lambda: self.zoom(0.1)),
         ):
             toolbar.pack_start(button(caption, action), False, False, 0)
@@ -76,6 +86,18 @@ class TerminalSession:
         self.terminal.connect("scroll-event", self.terminal_scroll)
         self.terminal.connect("button-press-event", self.terminal_menu)
         self.terminal.connect("child-exited", self.exited)
+        self.retry_job = None
+        self.connected = False
+        self.password = password
+        self.retries = 0
+        self.spawn()
+
+    def spawn(self):
+        self.retry_job = None
+        if self.closed:
+            return False
+        self.set_status(tr("연결 중…"))
+        host, password = self.host, self.password
         env = [f"{key}={value}" for key, value in os.environ.items()
                if key not in {"SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "SSH_ASKPASS_PROMPT", SOCKET_ENV,
                               "LD_PRELOAD", "TERM"}]
@@ -136,9 +158,9 @@ class TerminalSession:
             if browser is None:
                 return
             self.file_browser = browser
-            self.split.pack2(browser.page, resize=False, shrink=False)
-            browser.page.set_size_request(290, -1)
-            self.split.set_position(max(170, self.split.get_allocated_width() - 380))
+            self.split.pack2(browser.page, resize=True, shrink=True)
+            browser.page.set_size_request(360, -1)
+            self.split.set_position(max(170, self.split.get_allocated_width() - 680))
             browser.page.show_all()
             browser.page.set_no_show_all(True)
         elif browser.page.get_visible():
@@ -146,6 +168,21 @@ class TerminalSession:
         else:
             browser.page.show()
         self.files_button.set_label(tr("파일 패널 닫기") if browser.page.get_visible() else tr("원격 파일"))
+
+    def focus_if_visible(self):
+        # List activation can restore focus to the host row after the tab opens.
+        if not self.closed and self.terminal.get_mapped() and not Gtk.grab_get_current():
+            self.terminal.grab_focus()
+        return GLib.SOURCE_REMOVE
+
+    def focus_after_open(self):
+        # GtkListBox activates on the second press, then refocuses the row on release.
+        if self.closed or not self.terminal.get_mapped():
+            return GLib.SOURCE_REMOVE
+        pointer = self.window.get_display().get_default_seat().get_pointer()
+        if pointer and self.window.get_window().get_device_position(pointer)[3] & Gdk.ModifierType.BUTTON1_MASK:
+            return GLib.SOURCE_CONTINUE
+        return self.focus_if_visible()
 
     def askpass(self, mode, prompt, stopped):
         finished = threading.Event()
@@ -159,6 +196,7 @@ class TerminalSession:
                 else:
                     result = fields(self.window, tr("SSH 인증"), [(prompt.strip(), "", "secret")])
                     answers.append(result[0] if result else None)
+            GLib.idle_add(self.focus_if_visible)
             finished.set()
 
         GLib.idle_add(ask)
@@ -189,13 +227,46 @@ class TerminalSession:
             return
         self.pid = pid
         self.set_status()
+        GLib.idle_add(self.focus_if_visible)
+        GLib.timeout_add(200, self.wait_for_master)
+
+    def wait_for_master(self):
+        if self.closed or not self.pid:
+            return GLib.SOURCE_REMOVE
+        if not self.control_path.is_socket():
+            return GLib.SOURCE_CONTINUE
+        self.retries = 0
+        self.connected = True
+        self.monitor = server_usage.start(
+            lambda: server_usage.via_master(self.control_path),
+            lambda text: GLib.idle_add(self.show_usage, text))
+        return GLib.SOURCE_REMOVE
+
+    def show_usage(self, text):
+        if not self.closed:
+            self.usage.set_text(text)
+        return GLib.SOURCE_REMOVE
+
+    def stop_monitor(self):
+        if self.monitor:
+            self.monitor.set()
+            self.monitor = None
 
     def exited(self, terminal, status):
+        self.stop_monitor()
+        self.usage.set_text(server_usage.EMPTY)
         self.control_dir.cleanup()
         self.stop_prompt()
         self.pid = None
-        self.closed = True
-        self.set_status(tr("연결 종료 · 종료 코드 {0}", os.waitstatus_to_exitcode(status)))
+        code = os.waitstatus_to_exitcode(status)
+        if not self.closed and code == 255 and self.retries < 3 and (self.retries or self.connected):
+            delay = (3, 6, 12)[self.retries]
+            self.retries += 1
+            self.set_status(tr("재접속 대기 · {0}초 ({1}/3)", delay, self.retries))
+            self.retry_job = GLib.timeout_add_seconds(delay, self.spawn)
+        else:
+            self.set_status(tr("연결 종료 · 종료 코드 {0}", code))
+        self.connected = False
 
     @staticmethod
     def terminate(pid):
@@ -206,10 +277,15 @@ class TerminalSession:
                 pass
 
     def close(self):
+        self.stop_monitor()
         if self.file_browser:
             self.file_browser.close()
         self.stop_prompt()
         self.closed = True
+        if self.retry_job:
+            GLib.source_remove(self.retry_job)
+            self.retry_job = None
+        self.password = None
         self.cancellable.cancel()
         self.terminate(self.pid)
         self.control_dir.cleanup()
@@ -287,6 +363,8 @@ class TerminalSession:
         return True
 
     def terminal_key(self, widget, event):
+        if event.state & Gdk.ModifierType.CONTROL_MASK and event.keyval == Gdk.KEY_k:
+            return self.window.get_application().quick_key(widget, event)
         if event.keyval == Gdk.KEY_Control_L:
             self.left_control = True
         if event.state & Gdk.ModifierType.CONTROL_MASK and event.state & Gdk.ModifierType.SHIFT_MASK:
@@ -301,6 +379,11 @@ class TerminalSession:
                 self.search()
                 return True
         return False
+
+    def history(self):
+        if self.can_run_command():
+            self.terminal.grab_focus()
+            self.terminal.feed_child(b"\x12")
 
     def search(self):
         result = fields(self.window, tr("터미널 검색"), [(tr("검색어"), "", "text")])
@@ -335,6 +418,7 @@ class Harbor(Gtk.Application):
         self.window = Gtk.ApplicationWindow(application=self, title="Harbor SSH")
         self.window.set_default_size(1180, 750)
         self.window.maximize()
+        self.window.connect("key-press-event", self.quick_key)
         self.window.connect("delete-event", self.before_close)
         self.css = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css,
@@ -735,6 +819,23 @@ class Harbor(Gtk.Application):
         self.root.show_all()
         entry.grab_focus()
 
+    def quick_key(self, _, event):
+        if (hasattr(self, "filter") and self.vault.data is not None and event.state & Gdk.ModifierType.CONTROL_MASK
+                and Gdk.keyval_to_lower(event.keyval) == Gdk.KEY_k):
+            self.navigate("hosts", False)
+            self.group_filter.set_active(0)
+            self.filter.grab_focus()
+            self.filter.select_region(0, -1)
+            return True
+        return False
+
+    def quick_enter(self, entry):
+        if self.mode == "hosts" and entry.get_text().strip():
+            self.update_list()
+            first = self.items.get_row_at_index(0)
+            if first:
+                self.connect_host(first.record, False)
+
     def render_main(self):
         appbar = box()
         appbar.get_style_context().add_class("appbar")
@@ -765,6 +866,7 @@ class Harbor(Gtk.Application):
             toggle.pack_start(tab, True, True, 0)
         nav.pack_start(toggle, False, False, 0)
         self.filter = Gtk.SearchEntry(placeholder_text=tr("이름, 주소, 그룹 검색"))
+        self.filter.connect("activate", self.quick_enter)
         self.filter.connect("search-changed", lambda _: self.update_list())
         nav.pack_start(self.filter, False, False, 0)
         rail.pack_start(nav, False, False, 0)
@@ -796,6 +898,7 @@ class Harbor(Gtk.Application):
         rail.pack_start(self.host_actions, False, False, 0)
         layout.pack1(rail, resize=False, shrink=False)
         self.tabs = Gtk.Notebook(scrollable=True)
+        self.tabs.connect("button-press-event", self.tab_menu)
         layout.pack2(self.tabs, resize=True, shrink=False)
         welcome = self.home_page()
         self.home_tab = Gtk.Label(label=tr("홈"))
@@ -1118,7 +1221,7 @@ class Harbor(Gtk.Application):
         command = record["command"]
         page = self.tabs.get_nth_page(self.tabs.get_current_page())
         terminal = self.sessions.get(page)
-        if not isinstance(terminal, TerminalSession) or terminal.closed:
+        if not isinstance(terminal, TerminalSession) or not terminal.can_run_command():
             Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(command, -1)
             return
         terminal.terminal.feed_child(snippet_input(command).encode("utf-8"))
@@ -1219,9 +1322,11 @@ class Harbor(Gtk.Application):
                 notice(self.window, tr("SSH 인증 시작 실패"), error)
                 return
         tab = box()
-        title = label(f'{"SFTP" if sftp else "SSH"} · {host["name"]}')
-        title.set_max_width_chars(25)
-        title.set_ellipsize(Pango.EllipsizeMode.END)
+        name = host.get("name") or host["address"]
+        title = label(themes.host_tab_title(name))
+        tab.set_tooltip_text(f'{"SFTP" if sftp else "SSH"} · {name}')
+        if sftp:
+            tab.pack_start(Gtk.Image.new_from_icon_name("folder-symbolic", Gtk.IconSize.MENU), False, False, 0)
         tab.pack_start(title, True, True, 0)
         close = button("×", lambda: self.close_session(session), "tab-close")
         session.close_button = close
@@ -1234,7 +1339,41 @@ class Harbor(Gtk.Application):
         tab.show_all()
         self.tabs.set_current_page(index)
         if isinstance(session, TerminalSession):
-            session.terminal.grab_focus()
+            GLib.timeout_add(35, session.focus_after_open)
+
+    def tab_menu(self, tabs, event):
+        if event.button != 3:
+            return False
+        for page, session in self.sessions.items():
+            tab = tabs.get_tab_label(page)
+            if not tab.get_mapped():
+                continue
+            x, y = tab.translate_coordinates(self.window, 0, 0)
+            _, origin_x, origin_y = self.window.get_window().get_origin()
+            px, py = event.x_root - origin_x, event.y_root - origin_y
+            if x <= px < x + tab.get_allocated_width() and y <= py < y + tab.get_allocated_height():
+                break
+        else:
+            return False
+        def duplicate():
+            self.connect_host(session.host, isinstance(session, FileBrowser))
+        def reconnect():
+            self.close_session(session)
+            duplicate()
+        def others():
+            for other in list(self.sessions.values()):
+                if other != session:
+                    self.close_session(other)
+        menu = Gtk.Menu()
+        for title, callback in [(tr("복제"), duplicate), (tr("재접속"), reconnect),
+                                (tr("다른 탭 닫기"), others), (tr("닫기"), lambda: self.close_session(session))]:
+            item = Gtk.MenuItem(label=title)
+            item.connect("activate", lambda _, fn=callback: fn())
+            menu.append(item)
+        menu.connect("selection-done", lambda widget: widget.destroy())
+        menu.show_all()
+        menu.popup_at_pointer(event)
+        return True
 
     def close_session(self, session):
         session.close()

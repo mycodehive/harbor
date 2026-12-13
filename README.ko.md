@@ -4,11 +4,15 @@
 
 Linux Mint와 Windows에서 사용하는 SSH 및 SFTP 데스크톱 클라이언트입니다.
 
-## v0.1.7 설치
+## 작업공간 · v0.1.8
 
-[GitHub 릴리즈](https://github.com/mycodehive/harbor/releases/tag/v0.1.7)에서 운영체제에 맞는 파일을 받으세요. SHA256SUMS로 파일을 확인할 수 있습니다.
+Ctrl+K로 저장한 호스트를 검색하고 Enter로 첫 결과에 접속합니다. 탭을 끌어 이동하거나 우클릭으로 복제, 재접속, 닫기, 다른 탭 닫기를 선택합니다. Ctrl+Shift+F로 터미널 출력을 검색합니다. Linux는 터미널에서, Windows는 검색 결과 창에서 확인합니다. 명령어 기록은 셸 프롬프트에서 역방향 검색(Ctrl+R)을 시작합니다. SSH 연결 유지 간격은 30초이며 연결이 끊기면 3초, 6초, 12초 후 재시도합니다. 새 셸에서 실행 중이던 명령은 복원되지 않습니다. 원격 파일에서 파일이나 폴더를 선택하고 화살표로 로컬과 서버 간에 전송합니다. 같은 이름이나 심볼릭 링크를 만나면 복사를 중단합니다.
 
-- Linux Mint 22.x와 Ubuntu 24.04의 x86-64 시스템에서 `.deb`을 내려받고 `sudo apt install ./harbor-ssh_0.1.7_amd64.deb`를 실행합니다. 시작 메뉴에서 **Harbor SSH**를 엽니다.
+## v0.1.8 설치
+
+[GitHub 릴리즈](https://github.com/mycodehive/harbor/releases/tag/v0.1.8)에서 운영체제에 맞는 파일을 받으세요. SHA256SUMS로 파일을 확인할 수 있습니다.
+
+- Linux Mint 22.x와 Ubuntu 24.04의 x86-64 시스템에서 `.deb`을 내려받고 `sudo apt install ./harbor-ssh_0.1.8_amd64.deb`를 실행합니다. 시작 메뉴에서 **Harbor SSH**를 엽니다.
 - Windows 10/11 x86-64에서 서명되지 않은 실행 파일이 포함된 ZIP 전체를 풀고 **Harbor-SSH.exe**를 실행합니다. Windows판은 별도의 Tk 화면에서 SSH, 호스트 관리, SFTP 전송 및 원격 텍스트 편집을 제공합니다. Windows판에도 명령 스니펫과 원격 파일 우클릭 메뉴가 있습니다. VTE 터미널, 접이식 패널, 호스트별 폴더 복원 및 줄 번호·바꾸기는 Linux판에서 지원합니다.
 - Linux 소스에서 실행하려면 패키지에 명시된 시스템 의존성을 설치하고 `./run.sh`를 실행합니다. Linux 패키지는 `packaging/build-linux.sh`, Windows ZIP은 Windows PowerShell에서 `packaging/build-windows.ps1`로 빌드합니다.
 
@@ -36,6 +40,10 @@ Linux Mint와 Windows에서 사용하는 SSH 및 SFTP 데스크톱 클라이언�
 Windows에서도 시작 시 및 실행 중 4시간마다 확인합니다. Windows 알림의 **업데이트** 또는 앱 메뉴의 **업데이트 설치**를 누르면 ZIP을 검증한 뒤 현재 사용자 폴더에 설치합니다. 열려 있는 SSH 탭을 정리한 뒤 Harbor SSH를 다시 실행하면 설치된 새 버전이 시작됩니다. 자동 알림은 Windows 알림이 허용된 배포 실행 파일에서 제공됩니다.
 
 ## 연결 및 관리
+
+SSH 탭을 열거나 다시 선택하면 바로 입력할 수 있습니다. 탭 이름은 말줄임표를 포함해 최대 12자로 표시합니다. 전체 호스트 이름은 터미널 상단에서 확인하세요.
+
+호스트 이름 아래에 Linux·macOS 서버의 CPU, RAM, DISK 사용률을 약 3초마다 표시합니다. CPU는 모든 코어의 평균이며 두 번째 측정부터 표시됩니다. DISK는 로컬 파일시스템의 총용량 대비 사용량입니다. 측정할 수 없는 값은 —로 표시합니다. 각 탭은 기존 SSH 연결의 별도 채널에서 조회 명령을 실행합니다.
 
 - **그룹 관리**에서 개인, 회사 등 그룹을 추가하거나 이름을 바꿉니다. **호스트 추가·편집**에서 그룹을 선택합니다. 그룹을 삭제하면 소속 호스트는 **그룹 없음**으로 이동합니다.
 - Linux 호스트 목록의 그룹 필터로 특정 그룹만 볼 수 있습니다. Windows 호스트 목록에서는 그룹을 펼치거나 접을 수 있습니다.

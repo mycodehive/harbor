@@ -43,9 +43,10 @@ button.flat:hover, button.brand:hover, button.brand:checked, button.menu-action:
 button.menu-action { padding: 6px 12px; min-width: 190px; }
 menu, popover, .lock-card { background: @panel; color: @ink; border: 1px solid @line; border-radius: 12px; }
 popover { padding: 0; }
-menuitem { padding: 7px 12px; }
-menuitem:hover { background: @tint; color: @accent; }
-menuitem:disabled { color: @muted; }
+menu menuitem { padding: 7px 12px; background: @panel; color: @ink; }
+menu menuitem label { color: inherit; }
+menu menuitem:hover { background: @tint; color: @accent; }
+menu menuitem:disabled { color: @muted; }
 separator, paned > separator { background: @line; min-width: 1px; min-height: 1px; }
 paned > separator:hover { background: @accent; }
 textview, textview text, textview border, treeview, list, viewport { background: @panel; color: @ink; }

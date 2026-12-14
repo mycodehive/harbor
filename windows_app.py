@@ -641,6 +641,7 @@ class Harbor:
         trigger = ttk.Menubutton(parent, text="HARBOR / SSH")
         menu = self.app_menu = self.register_menu(CaptionMenu(trigger, tearoff=False))
         menu.add_command(label=i18n.title(), command=self.choose_language)
+        menu.add_command(label=tr("매뉴얼"), command=lambda: webbrowser.open(i18n.manual_url()))
         menu.add_command(label=tr("테마 선택"), command=self.choose_theme)
         menu.add_command(label=tr("자동 잠금 및 클립보드"), command=self.protection_settings)
         menu.add_command(label=tr("서버 신뢰 관리"), command=self.trusted_servers)

@@ -17,5 +17,7 @@ if (!$Smoke.WaitForExit(45000)) {
     throw 'Windows GUI and notification smoke test timed out'
 }
 if ($Smoke.ExitCode -ne 0 -or !(Test-Path $CheckFile) -or (Get-Content $CheckFile -Raw) -ne $Version) { throw 'Windows GUI and terminal smoke test failed' }
-Copy-Item -LiteralPath $Manuals -Destination dist/Harbor-SSH/
+Copy-Item -Path SECURITY.md, PRIVACY*.md -Destination dist/Harbor-SSH/
+Copy-Item -LiteralPath README.md -Destination dist/Harbor-SSH/
+Copy-Item -LiteralPath manual -Destination dist/Harbor-SSH/ -Recurse
 Compress-Archive -Path dist/Harbor-SSH -DestinationPath "dist/harbor-ssh-$Version-windows-x64.zip" -Force

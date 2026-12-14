@@ -923,6 +923,7 @@ class Harbor(Gtk.Application):
 
         for title, icon, callback in (
             (i18n.title(), "preferences-desktop-locale-symbolic", self.choose_language),
+            (tr("매뉴얼"), "help-browser-symbolic", lambda: self.open_project_link(i18n.manual_url())),
             (tr("테마 선택"), "applications-graphics-symbolic", self.choose_theme),
             (tr("잠금"), "system-lock-screen-symbolic", self.lock),
             (tr("자동 잠금 및 클립보드"), "preferences-system-symbolic", self.protection_settings),

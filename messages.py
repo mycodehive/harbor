@@ -342,3 +342,5 @@ MESSAGES.update({
     '프로세스': ('Processes', 'プロセス'),
     '파일 시스템': ('Filesystems', 'ファイルシステム'),
 })
+
+MESSAGES["매뉴얼"] = ("Manual", "マニュアル")

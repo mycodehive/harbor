@@ -14,7 +14,7 @@ install -m 0644 dashboard.py protection.py server_usage.py i18n.py messages.py p
 install -Dm644 packaging/io.local.HarborSSH.desktop "$stage/usr/share/applications/io.local.HarborSSH.desktop"
 install -Dm644 harbor-ssh.png "$stage/usr/share/icons/hicolor/256x256/apps/harbor-ssh.png"
 manuals=$(python3 packaging/check_readmes.py)
-for manual in $manuals; do
+for manual in $manuals SECURITY.md PRIVACY*.md manual/images/*/*.png; do
     install -Dm644 "$manual" "$stage/usr/share/doc/harbor-ssh/$manual"
 done
 cat > "$stage/DEBIAN/control" <<CONTROL

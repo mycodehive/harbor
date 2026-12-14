@@ -48,3 +48,8 @@ def current(value):
 
 def title():
     return "Language" if LANGUAGE == "en" else tr("언어") + " / Language"
+
+
+def manual_url():
+    path = "README.md" if LANGUAGE == "en" else f"manual/README.{LANGUAGE}.md"
+    return "https://github.com/mycodehive/harbor/blob/main/" + path

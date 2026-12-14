@@ -1,5 +1,6 @@
 """List the manuals to ship. Run before installing any application dependencies."""
 import ast
+import os
 from pathlib import Path
 import re
 
@@ -16,7 +17,7 @@ def manuals():
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", code):
             raise ValueError(f"Invalid language code {code!r}")
         if code != "en":
-            names.append(f"README.{code}.md")
+            names.append(f"manual/README.{code}.md")
     for name in names:
         path = ROOT / name
         if not path.is_file() or path.is_symlink():
@@ -25,7 +26,8 @@ def manuals():
         if not re.search(r"^## ", content, re.MULTILINE):
             raise ValueError(f"Missing guide sections in {name}")
         for other in names:
-            if other != name and f"]({other})" not in content.split("## ", 1)[0]:
+            relative = Path(os.path.relpath(other, path.parent.relative_to(ROOT))).as_posix()
+            if other != name and f"]({relative})" not in content.split("## ", 1)[0]:
                 raise ValueError(f"Add a link to {other} near the top of {name}.")
     return names
 

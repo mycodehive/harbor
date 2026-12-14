@@ -1,0 +1,22 @@
+name: Verify offline signature and publish v0.1.11
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/offline-0111.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  manifest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49198003290
+          path: dist
+          merge-multiple: true
+      - run: |
+          cd dist
+          sha256sum harbor-ssh_0.1.11_amd64.deb harbor-ssh-0.1.11-windows-x64.zip linux.spdx.json windows.spdx.json | tee SHA256SUMS
+

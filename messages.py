@@ -178,7 +178,6 @@ MESSAGES = {
     'SSH 인증 시작 실패': ('Could not start SSH authentication', 'SSH 認証を開始できません'),
     '연결 닫기': ('Close connection', '接続を閉じる'),
     '작업공간 잠금': ('Lock workspace', 'ワークスペースをロック'),
-    '열린 SSH 및 SFTP 연결을 종료합니다.': ('All open SSH and SFTP connections will close.', '開いている SSH と SFTP 接続をすべて終了します。'),
     '현재 비밀번호': ('Current password', '現在のパスワード'),
     '새 앱 비밀번호': ('New app password', '新しいアプリのパスワード'),
     '새 앱 비밀번호 확인': ('Confirm new app password', '新しいアプリのパスワードを確認'),
@@ -192,6 +191,7 @@ MESSAGES = {
     '앱 비밀번호를 저장했습니다.': ('App password saved.', 'アプリのパスワードを保存しました。'),
     '앱 비밀번호를 해제했습니다.': ('App password removed.', 'アプリのパスワードを解除しました。'),
     'Harbor SSH 종료': ('Quit Harbor SSH', 'Harbor SSH を終了'),
+    '연결을 종료하고 앱을 닫을까요? 저장하지 않은 변경 사항은 사라집니다.': ('Disconnect and quit? Unsaved changes will be lost.', '接続を終了してアプリを閉じますか？保存していない変更は失われます。'),
     '열린 SSH 및 SFTP 탭을 모두 닫으시겠습니까?': ('Close all open SSH and SFTP tabs?', '開いている SSH と SFTP のタブをすべて閉じますか？'),
     '접속 정보 내보내기': ('Export connections', '接続情報をエクスポート'),
     '호스트와 그룹을 암호화합니다. 개인 키 파일은 포함되지 않습니다.\n내보내기 암호를 잊으면 복구할 수 없습니다.': ('Hosts and groups are encrypted. Private keys are excluded.\nKeep the export password. It cannot be recovered.', 'ホストとグループを暗号化します。秘密鍵は含みません。\nエクスポート時のパスワードは復元できません。'),
@@ -313,4 +313,33 @@ MESSAGES.update({
     '로컬 파일': ('Local files', 'ローカルファイル'),
     '업로드 →': ('Upload →', 'アップロード →'),
     '← 다운로드': ('← Download', '← ダウンロード'),
+})
+
+MESSAGES.update({
+    '개인 키 권한': ('Private key permissions', '秘密鍵の権限'),
+    '현재 사용자만 접근하도록 권한을 변경할까요?\n{0}': ('Restrict access to the current user only?\n{0}', '現在のユーザーだけがアクセスできるようにしますか？\n{0}'),
+    '자동 잠금에는 앱 비밀번호가 필요합니다. 0은 사용 안 함입니다.': ('Auto-lock requires an app password. Set 0 to disable either timer.', '自動ロックにはアプリのパスワードが必要です。0で無効になります。'),
+    '신뢰를 해제할까요? 다음 접속 시 별도로 확인한 지문과 비교하세요.\n{0}': ('Remove trust? Compare the fingerprint with a trusted source on the next connection.\n{0}', '信頼を解除しますか？次回接続時に別途確認した指紋と照合してください。\n{0}'),
+    '자동 잠금 및 클립보드': ('Auto-lock and clipboard', '自動ロックとクリップボード'),
+    '미사용 잠금 (분)': ('Idle lock (minutes)', '未操作時のロック（分）'),
+    '클립보드 삭제 (초)': ('Clear clipboard (seconds)', 'クリップボード消去（秒）'),
+    '서버 신뢰 관리': ('Trusted servers', '信頼済みサーバー'),
+    '신뢰 해제': ('Remove trust', '信頼を解除'),
+    '등록된 서버 키가 없습니다.': ('No saved host keys.', '登録済みのホスト鍵はありません。'),
+})
+
+MESSAGES.update({
+    '논리 CPU {0}개': ('{0} logical CPUs', '論理 CPU 数 {0}'),
+    '정렬': ('Sort', '並べ替え'),
+    '서버 대시보드': ('Server dashboard', 'サーバーダッシュボード'),
+    '일시 정지': ('Pause', '一時停止'),
+    '계속': ('Resume', '再開'),
+    '실시간': ('Live', 'ライブ'),
+    '데이터 대기 중': ('Waiting for data', 'データ待機中'),
+    '가동 시간': ('Uptime', '稼働時間'),
+    '네트워크': ('Network', 'ネットワーク'),
+    '디스크 입출력': ('Disk I/O', 'ディスク入出力'),
+    '코어별 사용률': ('CPU by core', 'コア別使用率'),
+    '프로세스': ('Processes', 'プロセス'),
+    '파일 시스템': ('Filesystems', 'ファイルシステム'),
 })

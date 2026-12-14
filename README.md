@@ -4,16 +4,28 @@
 
 Harbor SSH is a desktop SSH and SFTP client for Linux Mint and Windows. Organize servers into groups, run commands across open terminals, and edit remote files directly from a session.
 
+## Server dashboard
+
+Click CPU / RAM / DISK above a terminal to open its dashboard. Choose 1, 5 or 15 minutes, pause the view, or switch process ranking between CPU and resident memory. Samples refresh about every three seconds. Extra counters are collected only while the dashboard is open. Linux servers provide per-core and disk I/O data. macOS servers provide a subset. A dash means no sample is available. Locking uses the startup screen and hides the dashboard until you unlock.
+
+## Security · v0.1.9
+
+Set an app password to encrypt hosts and snippets. Without one, the vault relies on file permissions. Existing vaults remain readable. New or changed passwords use stronger scrypt settings that require v0.1.9 or later. Export an encrypted backup before downgrading.
+
+Under **HARBOR / SSH → Auto-lock and clipboard**, change the default five-minute idle lock (requires a password) and 30-second clipboard timer. Zero disables a timer. Locking hides the workspace while sessions and edits remain in memory. Clipboard manager history is unaffected.
+
+Key permission repair sets mode 0600 on Linux or a current-user-only Windows ACL. **Trusted servers** lists fingerprints. Removing trust applies to future connections. Verify the fingerprint with the server administrator before accepting it again.
+
 ## Workspace · v0.1.8
 
 Press Ctrl+K, type a saved host and press Enter for the first match. Drag tabs or right-click to duplicate, reconnect, close or close others. Ctrl+Shift+F searches terminal output (Linux scrollback or the Windows results window). Command history starts reverse search in compatible shells at the prompt (Ctrl+R). SSH keepalives run every 30 seconds. After a lost connection, Harbor retries after 3, 6 and 12 seconds. A new shell does not restore running commands. In Remote files select a file or folder and use the arrow buttons between the local and remote directories. Existing entries and symbolic links stop the copy.
 
-## Install v0.1.8
+## Install v0.1.9
 
-Download the package for your system from [GitHub Releases](https://github.com/mycodehive/harbor/releases/tag/v0.1.8). The release includes SHA256SUMS for both downloads.
+Download the package for your system from [GitHub Releases](https://github.com/mycodehive/harbor/releases/tag/v0.1.9). The release includes SHA256SUMS for both downloads.
 
-- **Linux Mint 22.x or Ubuntu 24.04, x86-64** — In the download directory, run `sudo apt install ./harbor-ssh_0.1.8_amd64.deb`. Open **Harbor SSH** from the applications menu.
-- **Windows 10 or 11, x64** — Extract the entire `harbor-ssh-0.1.8-windows-x64.zip` archive. Run `Harbor-SSH.exe` with its accompanying files in place. The executable is unsigned.
+- **Linux Mint 22.x or Ubuntu 24.04, x86-64** — In the download directory, run `sudo apt install ./harbor-ssh_0.1.9_amd64.deb`. Open **Harbor SSH** from the applications menu.
+- **Windows 10 or 11, x64** — Extract the entire `harbor-ssh-0.1.9-windows-x64.zip` archive. Run `Harbor-SSH.exe` with its accompanying files in place. The executable is unsigned.
 
 **Switch to English** by opening **HARBOR / SSH → 언어 / Language → English**. The first launch uses Korean. Changing the language keeps your connections open and takes effect immediately. Harbor remembers your choice. Host names, groups, snippets and server output stay as entered. System dialogs may use the OS language.
 
@@ -54,7 +66,7 @@ Double-click a text file to edit it. Use Ctrl+F to find text and Ctrl+S to save.
 
 ## Local data and updates
 
-Set an app password of at least eight characters under **Security** on Linux or **App password** on Windows to encrypt saved hosts and snippets. Losing that password prevents recovery. Linux **Lock** ends open connections and returns to the unlock screen.
+Set an app password of at least eight characters under **Security** on Linux or **App password** on Windows to encrypt saved hosts and snippets. Losing that password prevents recovery. **Lock** keeps open sessions connected.
 
 Linux stores data under `~/.local/share/harbor-ssh` or `$XDG_DATA_HOME/harbor-ssh`. Windows uses `%LOCALAPPDATA%\HarborSSH`. Close the app before backing up `vault.json` and `known_hosts`. Keep private keys and system credentials separately.
 

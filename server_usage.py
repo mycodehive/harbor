@@ -1,4 +1,5 @@
 """Read host-wide usage on a separate, non-interactive SSH channel."""
+import dashboard
 import math
 import shlex
 import subprocess
@@ -37,6 +38,7 @@ Darwin)
 esac
 """
 COMMAND = "sh -c " + shlex.quote(_SCRIPT)
+DETAIL_COMMAND = "sh -c " + shlex.quote(_SCRIPT + dashboard.DETAIL)
 INTERVAL = 3
 
 
@@ -52,6 +54,7 @@ EMPTY = format_usage({})
 class Sampler:
     def __init__(self):
         self.ticks = None
+        self.metrics = dashboard.Metrics()
 
     def parse(self, output):
         values = {}
@@ -75,26 +78,27 @@ class Sampler:
                 key = "cpu"
             if total > 0 and 0 <= used <= total:
                 values[key] = 100 * (used / total)
+        self.sample = self.metrics.snapshot(output, values)
         return format_usage(values)
 
 
-def via_master(path):
+def via_master(path, detail=False):
     # Refuse fallback to a new connection if the controlling SSH process exits.
     result = subprocess.run(
         ["/usr/bin/ssh", "-F", "/dev/null", "-S", str(path), "-T", "-n",
-         "-o", "BatchMode=yes", "-o", "ProxyCommand=/bin/false", "--", "localhost", COMMAND],
+         "-o", "BatchMode=yes", "-o", "ProxyCommand=/bin/false", "--", "localhost", DETAIL_COMMAND if detail else COMMAND],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=7, check=True)
     return result.stdout
 
 
-def via_transport(transport):
+def via_transport(transport, detail=False):
     with transport.open_session(timeout=5) as channel:
         channel.settimeout(6)
         channel.set_combine_stderr(True)
-        channel.exec_command(COMMAND)
+        channel.exec_command(DETAIL_COMMAND if detail else COMMAND)
         channel.shutdown_write()
         output = bytearray()
-        while len(output) < 16384:
+        while len(output) < 32768:
             chunk = channel.recv(4096)
             if not chunk:
                 return bytes(output)
@@ -102,7 +106,7 @@ def via_transport(transport):
         raise ValueError("Oversized status response")
 
 
-def start(read, publish):
+def start(read, publish, detailed=False):
     stopped = threading.Event()
 
     def monitor():
@@ -113,10 +117,13 @@ def start(read, publish):
                 text = sampler.parse(read())
             except Exception:
                 # Servers can disallow exec channels while permitting a shell.
-                text = EMPTY
+                text = sampler.parse(b"")
             if stopped.is_set():
                 break
-            publish(text)
+            if detailed:
+                publish(text, sampler.sample)
+            else:
+                publish(text)
             interval = 30 if text == EMPTY and sampler.ticks is None else INTERVAL
             stopped.wait(max(1, interval - (time.monotonic() - started)))
 

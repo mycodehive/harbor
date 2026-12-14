@@ -295,6 +295,7 @@ class FileBrowser:
 
     def copy_path(self, path):
         Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(path, -1)
+        self.window.get_application().policy.copied()
         self.set_status(tr("경로 복사 완료 · {0}", path))
 
     def paste_item(self, directory):

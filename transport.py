@@ -7,6 +7,7 @@ import socket
 import threading
 
 from storage import KNOWN
+from protection import private
 
 KEY_LOCK = threading.Lock()
 
@@ -98,6 +99,8 @@ def open_ssh_transport(host, secret, confirm, publish):
                     with KNOWN.open("a", encoding="utf-8") as stream:
                         stream.write(f"{name} {key.get_name()} {key.get_base64()}\n")
         if host["auth"] == "key":
+            if not private(host["key"]):
+                raise PermissionError(host["key"])
             for key_class in (paramiko.Ed25519Key, paramiko.ECDSAKey, paramiko.RSAKey):
                 try:
                     private_key = key_class.from_private_key_file(host["key"], password=secret or None)

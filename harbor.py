@@ -15,8 +15,10 @@ from cryptography.fernet import InvalidToken
 import credentials
 import updater
 import profiles
+import protection
 import themes
 import server_usage
+import dashboard
 from gi.repository import GObject
 from batch_commands import shell_prompt_note, terminal_input
 from snippets import snippet_input
@@ -32,6 +34,100 @@ VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 
 def rgb(color):
     return tuple(int(color[i:i+2], 16) / 255 for i in (1, 3, 5))
+
+
+class DashboardWindow:
+    def __init__(self, session):
+        import gi
+        gi.require_version("PangoCairo", "1.0")
+        from gi.repository import PangoCairo
+        self.pango = PangoCairo
+        self.app = session.window.get_application()
+        self.data = session.dashboard
+        self.data.popup = self
+        self.window = Gtk.Window(transient_for=session.window, destroy_with_parent=True)
+        screen = session.window.get_screen()
+        self.window.set_default_size(min(1100, screen.get_width()-60), min(937, screen.get_height()-90))
+        self.window.connect("destroy", self.destroy)
+        self.window.connect("key-press-event", self.key)
+        body = box(True, 0)
+        self.window.add(body)
+        header = margins(box(), 10)
+        body.pack_start(header, False, False, 0)
+        self.heading = label("", "row-title")
+        header.pack_start(self.heading, True, True, 8)
+        self.buttons = []
+        for name, action in self.data.controls():
+            btn = button(name, lambda a=action: self.data.select(a))
+            self.buttons.append(btn)
+            header.pack_start(btn, False, False, 0)
+        self.view = Gtk.DrawingArea()
+        self.view.set_size_request(940, 862)
+        self.view.connect("draw", self.draw)
+        body.pack_start(scroll(self.view), True, True, 0)
+        self.refresh()
+        self.window.show_all()
+
+    def key(self, _, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
+
+    def destroy(self, *_):
+        self.data.popup = self.data.frozen = None
+
+    def close(self):
+        self.window.destroy()
+
+    def refresh(self):
+        self.heading.set_text(dashboard.title())
+        self.window.set_title(f"{dashboard.title()} · {self.data.host}")
+        for btn, (name, action) in zip(self.buttons, self.data.controls()):
+            btn.set_label(name)
+            style = btn.get_style_context()
+            (style.add_class if action == self.data.span else style.remove_class)("primary")
+        self.view.queue_draw()
+
+    def draw(self, widget, ctx):
+        self.ctx = ctx
+        self.data.draw(self, self.app.theme, widget.get_allocated_width())
+        self.ctx = None
+        return False
+
+    def color(self, c):
+        self.ctx.set_source_rgb(*rgb(c))
+
+    def text(self, x, y, value, size, color, bold=False, right=False):
+        layout = self.view.create_pango_layout(str(value))
+        font = Pango.FontDescription("Sans Bold" if bold else "Sans")
+        font.set_absolute_size(size * Pango.SCALE)
+        layout.set_font_description(font)
+        w, h = layout.get_pixel_size()
+        self.ctx.move_to(round(x-w if right else x), round(y-h/2))
+        self.color(color)
+        self.pango.show_layout(self.ctx, layout)
+
+    def rect(self, x, y, w, h, color, r=0):
+        ctx = self.ctx
+        ctx.new_path()
+        if r:
+            r = min(r, w/2, h/2)
+            for i, (cx,cy) in enumerate(((x+w-r,y+r),(x+w-r,y+h-r),(x+r,y+h-r),(x+r,y+r))):
+                ctx.arc(cx,cy,r,(i-1)*1.57079633,i*1.57079633)
+        else:
+            ctx.rectangle(x,y,w,h)
+        self.color(color)
+        ctx.fill()
+
+    def line(self, points, color, width):
+        self.ctx.new_path()
+        self.ctx.move_to(*points[0])
+        for point in points[1:]:
+            self.ctx.line_to(*point)
+        self.ctx.set_line_width(width)
+        self.color(color)
+        self.ctx.stroke()
 
 
 class TerminalSession:
@@ -51,7 +147,11 @@ class TerminalSession:
         self.status.set_ellipsize(Pango.EllipsizeMode.END)
         self.set_status(tr("연결 중…"))
         self.monitor = None
-        self.usage = label(server_usage.EMPTY, "muted")
+        self.dashboard = dashboard.Dashboard(self.host_name)
+        self.usage = button(server_usage.EMPTY, self.open_dashboard, "flat")
+        self.usage.set_tooltip_text(dashboard.title())
+        self.usage.set_halign(Gtk.Align.START)
+        self.usage.get_style_context().add_class("usage-link")
         summary = box(True, 2)
         summary.pack_start(self.status, False, False, 0)
         summary.pack_start(self.usage, False, False, 0)
@@ -95,6 +195,9 @@ class TerminalSession:
     def spawn(self):
         self.retry_job = None
         if self.closed:
+            return False
+        if self.retries and not self.window.get_application().check_key(self.host):
+            self.set_status(tr("개인 키를 열 수 없습니다"))
             return False
         self.set_status(tr("연결 중…"))
         host, password = self.host, self.password
@@ -237,24 +340,33 @@ class TerminalSession:
             return GLib.SOURCE_CONTINUE
         self.retries = 0
         self.connected = True
+        path = self.control_path
         self.monitor = server_usage.start(
-            lambda: server_usage.via_master(self.control_path),
-            lambda text: GLib.idle_add(self.show_usage, text))
+            lambda: server_usage.via_master(path, bool(self.dashboard.popup)),
+            lambda text, sample: GLib.idle_add(self.show_usage, text, sample, path), detailed=True)
         return GLib.SOURCE_REMOVE
 
-    def show_usage(self, text):
-        if not self.closed:
-            self.usage.set_text(text)
+    def open_dashboard(self):
+        if self.dashboard.popup:
+            self.dashboard.popup.window.present()
+        elif not self.closed:
+            DashboardWindow(self)
+
+    def show_usage(self, text, sample, path):
+        if not self.closed and self.monitor and path == self.control_path:
+            self.usage.set_label(text)
+            self.dashboard.update(sample)
         return GLib.SOURCE_REMOVE
 
     def stop_monitor(self):
+        self.dashboard.stop()
         if self.monitor:
             self.monitor.set()
             self.monitor = None
 
     def exited(self, terminal, status):
         self.stop_monitor()
-        self.usage.set_text(server_usage.EMPTY)
+        self.usage.set_label(server_usage.EMPTY)
         self.control_dir.cleanup()
         self.stop_prompt()
         self.pid = None
@@ -309,7 +421,9 @@ class TerminalSession:
         self.terminal.grab_focus()
 
     def copy(self):
-        self.terminal.copy_clipboard_format(Vte.Format.TEXT)
+        if self.terminal.get_has_selection():
+            self.terminal.copy_clipboard_format(Vte.Format.TEXT)
+            self.window.get_application().policy.copied()
 
     def paste(self):
         self.terminal.grab_focus()
@@ -412,23 +526,39 @@ class Harbor(Gtk.Application):
         self.add_action(self.install_action)
 
     def do_activate(self):
+        if getattr(self, "guard", None):
+            self.window.present()
+            return
         if self.get_active_window():
             self.get_active_window().present()
             return
         self.window = Gtk.ApplicationWindow(application=self, title="Harbor SSH")
         self.window.set_default_size(1180, 750)
         self.window.maximize()
-        self.window.connect("key-press-event", self.quick_key)
-        self.window.connect("delete-event", self.before_close)
         self.css = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.root = box(True, 0)
-        self.window.add(self.root)
+        self.pages = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
+        self.pages.add_named(self.root, "workspace")
+        self.window.add(self.pages)
         self.sessions = {}
         self.mode = "hosts"
         self.favorite_only = False
-        self.vault = Vault()
+        try:
+            self.vault = Vault()
+        except OSError as exc:
+            notice(self.window, tr("저장소를 열 수 없습니다.\n{0}", exc), "")
+            self.window.destroy()
+            return
+        self.policy = protection.Policy(self.vault)
+        self.window.connect("key-press-event", self.quick_key)
+        self.window.connect("delete-event", self.before_close)
+        self.clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        for signal_name in ("key-press-event", "button-press-event", "scroll-event"):
+            GObject.add_emission_hook(Gtk.Widget, signal_name, self.activity)
+        GObject.add_emission_hook(Gtk.Widget, "map", self.cover_new)
+        GLib.timeout_add_seconds(1, self.protection_tick)
         self.apply_theme(themes.current())
         try:
             self.vault.read()
@@ -542,6 +672,8 @@ class Harbor(Gtk.Application):
         for session in self.sessions.values():
             if isinstance(session, TerminalSession):
                 session.apply_theme(theme)
+                if session.dashboard.popup:
+                    session.dashboard.popup.refresh()
         self.root.queue_draw()
 
     def choose_language(self):
@@ -578,6 +710,9 @@ class Harbor(Gtk.Application):
             session.close_button.set_tooltip_text(tr("연결 닫기"))
             if isinstance(session, TerminalSession):
                 session.set_status(i18n.current(session.status_detail))
+                session.usage.set_tooltip_text(dashboard.title())
+                if session.dashboard.popup:
+                    session.dashboard.popup.refresh()
                 browser = session.file_browser
                 if hasattr(session, "files_button"):
                     shown = browser and browser.page.get_visible()
@@ -671,6 +806,107 @@ class Harbor(Gtk.Application):
         except (OSError, ValueError, credentials.CredentialError) as error:
             notice(self.window, tr("가져오기 실패"), error)
 
+    def copy_event(self, widget, *_):
+        self.policy.copied()
+        return True
+
+    def activity(self, widget, *_):
+        self.policy.touch()
+        return True
+
+    def cover_new(self, widget, *_):
+        if isinstance(widget, (Gtk.Entry, Gtk.TextView)) and not getattr(widget, "_clip_hook", False):
+            widget._clip_hook = True
+            widget.connect("copy-clipboard", self.copy_event)
+            widget.connect("cut-clipboard", self.copy_event)
+        if (self.policy.locked and isinstance(widget, Gtk.Window) and widget != self.window
+                and widget is not getattr(self, "quit_dialog", None)):
+            if isinstance(widget, Gtk.Dialog):
+                GLib.idle_add(widget.response, Gtk.ResponseType.CANCEL)
+            self.cover(widget)
+        return True
+
+    def cover(self, window):
+        if window in self.covered or window.get_window_type() == Gtk.WindowType.POPUP:
+            return
+        modal = window.get_modal()
+        self.covered[window] = modal
+        if not getattr(window, "_harbor_cover_hook", False):
+            window._harbor_cover_hook = True
+            window.connect("destroy", lambda w: self.covered.pop(w, None))
+        if modal:
+            window.set_modal(False)
+        window.hide()
+
+    def protection_tick(self):
+        if self.policy.expired():
+            self.clip.clear()
+            self.policy.expiry = None
+        if self.policy.due():
+            self.screen_lock()
+        return True
+
+    def screen_lock(self):
+        if self.policy.locked or not self.vault.cipher:
+            return
+        if self.policy.expiry:
+            self.clip.clear()
+        self.policy.expiry = None
+        self.covered = {}
+        self.previous_focus = self.window.get_focus()
+        self.policy.locked = True
+        self.root.set_sensitive(False)
+        for window in Gtk.Window.list_toplevels():
+            if window != self.window and window.get_visible():
+                self.cover(window)
+        self.render_lock()
+        self.window.present()
+
+    def resume_workspace(self):
+        self.policy.locked = False
+        self.root.set_sensitive(True)
+        self.pages.set_visible_child(self.root)
+        self.guard.destroy()
+        self.guard = None
+        if self.previous_focus and self.previous_focus.get_mapped():
+            self.previous_focus.grab_focus()
+        for window, modal in list(self.covered.items()):
+            window.set_modal(modal)
+            window.show()
+        self.covered.clear()
+
+    def protection_settings(self):
+        minutes, seconds = self.policy.settings()
+        def choices(value, options):
+            return str(value), [(str(n), str(n)) for n in options]
+        result = fields(self.window, tr("자동 잠금 및 클립보드"), [
+            (tr("미사용 잠금 (분)"), choices(minutes, protection.IDLE), "choice"),
+            (tr("클립보드 삭제 (초)"), choices(seconds, protection.CLIP), "choice")],
+            description=protection.instructions())
+        if result:
+            try:
+                self.policy.configure(*map(int, result))
+                if int(result[0]) and not self.vault.cipher:
+                    self.security()
+            except OSError as exc:
+                notice(self.window, tr("저장 실패"), exc)
+
+    def trusted_servers(self):
+        title = tr("서버 신뢰 관리")
+        try:
+            rows = protection.trusted()
+            if not rows:
+                notice(self.window, title, tr("등록된 서버 키가 없습니다."))
+                return
+            choices = [(str(i), name) for i, (name, _) in enumerate(rows)]
+            result = fields(self.window, title, [(tr("신뢰 해제"), ("0", choices), "choice")])
+            if result:
+                name, line = rows[int(result[0])]
+                if notice(self.window, title, protection.revoke_text(name), True):
+                    protection.forget(line)
+        except OSError as exc:
+            notice(self.window, title, exc)
+
     def app_menu(self):
         trigger = Gtk.MenuButton(label="HARBOR / SSH  ▾")
         trigger.get_style_context().add_class("brand")
@@ -688,6 +924,9 @@ class Harbor(Gtk.Application):
         for title, icon, callback in (
             (i18n.title(), "preferences-desktop-locale-symbolic", self.choose_language),
             (tr("테마 선택"), "applications-graphics-symbolic", self.choose_theme),
+            (tr("잠금"), "system-lock-screen-symbolic", self.lock),
+            (tr("자동 잠금 및 클립보드"), "preferences-system-symbolic", self.protection_settings),
+            (tr("서버 신뢰 관리"), "security-high-symbolic", self.trusted_servers),
             (profiles.export_text(), "document-save-symbolic", self.export_profiles),
             (profiles.import_text(), "document-open-symbolic", self.import_profiles),
             (None, None, None),
@@ -798,7 +1037,11 @@ class Harbor(Gtk.Application):
 
         def unlock():
             try:
-                self.vault.read(entry.get_text())
+                if self.policy.locked:
+                    if not self.vault.verify(entry.get_text()):
+                        raise InvalidToken
+                else:
+                    self.vault.read(entry.get_text())
             except InvalidToken:
                 error.set_text(tr("비밀번호가 일치하지 않습니다."))
                 error.show()
@@ -808,19 +1051,30 @@ class Harbor(Gtk.Application):
                 error.set_text(str(exc))
                 error.show()
                 return
-            self.render()
+            entry.set_text("")
+            self.policy.touch()
+            if self.policy.locked:
+                self.resume_workspace()
+            else:
+                self.render()
 
         entry.connect("activate", lambda _: unlock())
         card.pack_start(label(tr("앱 비밀번호"), "muted"), False, False, 0)
         card.pack_start(entry, False, False, 0)
         card.pack_start(button(tr("잠금 해제"), unlock, "primary"), False, False, 0)
         card.pack_start(error, False, False, 0)
-        self.root.pack_start(card, True, True, 0)
-        self.root.show_all()
+        if self.policy.locked:
+            self.guard = card
+            self.pages.add_named(card, "lock")
+            card.show_all()
+            self.pages.set_visible_child(card)
+        else:
+            self.root.pack_start(card, True, True, 0)
+            self.root.show_all()
         entry.grab_focus()
 
     def quick_key(self, _, event):
-        if (hasattr(self, "filter") and self.vault.data is not None and event.state & Gdk.ModifierType.CONTROL_MASK
+        if (hasattr(self, "filter") and not self.policy.locked and self.vault.data is not None and event.state & Gdk.ModifierType.CONTROL_MASK
                 and Gdk.keyval_to_lower(event.keyval) == Gdk.KEY_k):
             self.navigate("hosts", False)
             self.group_filter.set_active(0)
@@ -1222,7 +1476,8 @@ class Harbor(Gtk.Application):
         page = self.tabs.get_nth_page(self.tabs.get_current_page())
         terminal = self.sessions.get(page)
         if not isinstance(terminal, TerminalSession) or not terminal.can_run_command():
-            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(command, -1)
+            self.clip.set_text(command, -1)
+            self.policy.copied()
             return
         terminal.terminal.feed_child(snippet_input(command).encode("utf-8"))
         terminal.terminal.grab_focus()
@@ -1264,7 +1519,13 @@ class Harbor(Gtk.Application):
             self.tabs.set_current_page(self.tabs.page_num(active.page))
         active.terminal.grab_focus()
 
+    def check_key(self, host):
+        return protection.check_key(host, lambda title, msg: notice(self.window, title, msg, True),
+                                    lambda msg: notice(self.window, tr("개인 키 권한"), msg))
+
     def make_file_browser(self, host):
+        if not self.check_key(host):
+            return
         secret = self.saved_password(host)
         prompt = tr("서버 비밀번호") if host["auth"] == "password" else tr("키 암호 · 암호가 없으면 비워두기")
         def enter_password(retry=False):
@@ -1315,6 +1576,8 @@ class Harbor(Gtk.Application):
             if session is None:
                 return
         else:
+            if not self.check_key(host):
+                return
             secret = self.saved_password(host)
             try:
                 session = TerminalSession(self.window, host, self.vault, lambda: self.make_file_browser(host), secret)
@@ -1383,12 +1646,9 @@ class Harbor(Gtk.Application):
             self.tabs.remove_page(index)
 
     def lock(self):
-        if self.sessions and not notice(self.window, tr("작업공간 잠금"), tr("열린 SSH 및 SFTP 연결을 종료합니다."), True):
-            return
-        for session in list(self.sessions.values()):
-            self.close_session(session)
-        self.vault.lock()
-        self.render()
+        if not self.vault.cipher:
+            self.security()
+        self.screen_lock()
 
     def security(self):
         protected = bool(self.vault.cipher)
@@ -1399,14 +1659,7 @@ class Harbor(Gtk.Application):
         if result is None:
             return
         if protected:
-            from storage import derive
-            import hmac
-            current = derive(result.pop(0), self.vault.salt)
-            challenge = self.vault.cipher.encrypt(b"harbor")
-            try:
-                if not hmac.compare_digest(current.decrypt(challenge), b"harbor"):
-                    raise InvalidToken
-            except InvalidToken:
+            if not self.vault.verify(result.pop(0)):
                 notice(self.window, tr("비밀번호 확인"), tr("현재 비밀번호가 일치하지 않습니다."))
                 return
         password, repeated = result
@@ -1424,8 +1677,27 @@ class Harbor(Gtk.Application):
         notice(self.window, tr("보안 설정"), tr("앱 비밀번호를 저장했습니다.") if password else tr("앱 비밀번호를 해제했습니다."))
 
     def before_close(self, *_):
-        if self.sessions and not notice(self.window, tr("Harbor SSH 종료"), tr("열린 SSH 및 SFTP 탭을 모두 닫으시겠습니까?"), True):
+        if self.policy.locked and self.sessions:
+            if getattr(self, "quit_dialog", None):
+                self.quit_dialog.present()
+                return True
+            dialog = self.quit_dialog = Gtk.MessageDialog(
+                transient_for=self.window, modal=True, message_type=Gtk.MessageType.QUESTION,
+                text=tr("Harbor SSH 종료"))
+            dialog.format_secondary_text(tr("연결을 종료하고 앱을 닫을까요? 저장하지 않은 변경 사항은 사라집니다."))
+            dialog.add_button(tr("취소"), Gtk.ResponseType.CANCEL)
+            dialog.add_button(tr("종료"), Gtk.ResponseType.OK)
+            dialog.set_default_response(Gtk.ResponseType.CANCEL)
+            dialog.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
+            response = dialog.run()
+            dialog.destroy()
+            self.quit_dialog = None
+            if response != Gtk.ResponseType.OK:
+                return True
+        elif self.sessions and not notice(self.window, tr("Harbor SSH 종료"), tr("열린 SSH 및 SFTP 탭을 모두 닫으시겠습니까?"), True):
             return True
+        if self.policy.expiry:
+            self.clip.clear()
         for session in list(self.sessions.values()):
             self.close_session(session)
         return False

@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import tempfile
+from protection import private
 from pathlib import Path
 
 from cryptography.fernet import Fernet
@@ -28,16 +29,24 @@ def atomic_write(path, content):
         Path(temporary).unlink(missing_ok=True)
 
 
-def derive(password, salt):
-    kdf = Scrypt(salt=salt, length=32, n=2**16, r=8, p=1)
+def derive(password, salt, cost=16):
+    if cost not in (16, 17):
+        raise ValueError("Unsupported scrypt parameters")
+    kdf = Scrypt(salt=salt, length=32, n=2**cost, r=8, p=1)
     return Fernet(base64.urlsafe_b64encode(kdf.derive(password.encode("utf-8"))))
 
 
 class Vault:
     def __init__(self):
         DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
-        DATA.chmod(0o700)
+        for path in (DATA, VAULT, KNOWN):
+            if path.is_symlink():
+                raise PermissionError(str(path))
+            if path.exists() and ((os.name == "nt" and path == DATA) or not private(path, directory=path == DATA)):
+                if not private(path, repair=True, directory=path == DATA):
+                    raise PermissionError(str(path))
         KNOWN.touch(mode=0o600, exist_ok=True)
+        self.cost = 17
         self.cipher = None
         self.salt = None
         self.data = None
@@ -51,9 +60,10 @@ class Vault:
             if password is None:
                 return
             salt = base64.b64decode(document["salt"])
-            cipher = derive(password, salt)
+            cost = document.get("scrypt_log_n", 16)
+            cipher = derive(password, salt, cost)
             self.data = json.loads(cipher.decrypt(document["encrypted"].encode("ascii")))
-            self.cipher, self.salt = cipher, salt
+            self.cipher, self.salt, self.cost = cipher, salt, cost
         else:
             self.data = document["data"]
 
@@ -61,19 +71,30 @@ class Vault:
         document = {"data": self.data}
         if self.cipher:
             document = {
+                "scrypt_log_n": self.cost,
                 "salt": base64.b64encode(self.salt).decode("ascii"),
                 "encrypted": self.cipher.encrypt(json.dumps(self.data).encode()).decode("ascii"),
             }
         atomic_write(VAULT, json.dumps(document, ensure_ascii=False).encode())
 
+    def verify(self, password):
+        from cryptography.fernet import InvalidToken
+        if not self.cipher:
+            return False
+        try:
+            derive(password, self.salt, self.cost).decrypt(self.cipher.encrypt(b"Harbor"))
+            return True
+        except InvalidToken:
+            return False
+
     def change_password(self, password):
-        previous = self.cipher, self.salt
+        previous = self.cipher, self.salt, self.cost
         salt = os.urandom(16) if password else None
-        self.cipher, self.salt = (derive(password, salt) if password else None), salt
+        self.cipher, self.salt, self.cost = (derive(password, salt, 17) if password else None), salt, 17
         try:
             self.save()
         except OSError:
-            self.cipher, self.salt = previous
+            self.cipher, self.salt, self.cost = previous
             raise
 
     def lock(self):

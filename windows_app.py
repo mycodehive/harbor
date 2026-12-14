@@ -22,7 +22,9 @@ import pyte
 import updater
 import themes
 import server_usage
+import dashboard
 import profiles
+import protection
 import windows_update
 from cryptography.fernet import InvalidToken
 from keyring.backends.Windows import WinVaultKeyring
@@ -75,7 +77,7 @@ def translate_widgets(parent):
 class Harbor:
     def __init__(self, root):
         self.root = root
-        self.events = queue.Queue()
+        self.events = queue.Queue(maxsize=512)
         self.sessions = {}
         self.menus = set()
         self.available_update = None
@@ -88,26 +90,29 @@ class Harbor:
         keyring.set_keyring(self.keyring)
         self.apply_theme(themes.current())
         self.vault.read()
-        while self.vault.data is None:
-            password = simpledialog.askstring("Harbor SSH", tr("앱 비밀번호"), show="*", parent=root)
-            if password is None:
-                root.destroy()
-                return
-            try:
-                self.vault.read(password)
-            except InvalidToken:
-                messagebox.showerror("Harbor SSH", tr("비밀번호가 일치하지 않습니다."), parent=root)
+        self.policy = protection.Policy(self.vault)
+        self.clip_number = None
+        for event in ("<KeyPress>", "<ButtonPress>", "<MouseWheel>"):
+            root.bind_all(event, self.policy.touch, add="+")
+        root.bind_all("<Map>", self.cover_new, add="+")
+        root.after(500, self.protection_tick)
         root.title(f"Harbor SSH {VERSION}")
         root.geometry("1100x720")
         root.state("zoomed")
         root.iconphoto(True, tk.PhotoImage(file=ROOT / "harbor-ssh.png"))
-        header = ttk.Frame(root, padding=10, style="Panel.TFrame")
+        if self.vault.data is None:
+            self.hidden = {}
+            self.show_lock_card(initial=True)
+            root.wait_window(self.guard)
+            if self.vault.data is None:
+                return
+        header = self.header = ttk.Frame(root, padding=10, style="Panel.TFrame")
         header.pack(fill="x")
         self.build_app_menu(header)
         for name, callback in ((tr("앱 비밀번호"), self.password), (tr("공통 명령 실행"), self.batch_command),
                                (tr("테마"), self.choose_theme)):
             caption_button(header, text=name, command=callback).pack(side="right", padx=4)
-        split = ttk.Panedwindow(root, orient="horizontal")
+        split = self.workspace = ttk.Panedwindow(root, orient="horizontal")
         split.pack(fill="both", expand=True)
         sidebar = self.sidebar = ttk.Notebook(split)
         hosts_tab = ttk.Frame(sidebar)
@@ -167,6 +172,8 @@ class Harbor:
         root.after_idle(self.periodic_update)
 
     def quick_focus(self, event=None):
+        if self.policy.locked:
+            return "break"
         self.sidebar.select(0)
         self.quick.focus_set()
         self.quick.select_range(0, "end")
@@ -265,6 +272,8 @@ class Harbor:
             self.hosts.tag_configure("group", foreground=t.muted, font=("Malgun Gothic", 10, "bold"))
             self.draw_scene()
             for session in self.sessions.values():
+                if session.dashboard.popup:
+                    session.dashboard.popup.refresh()
                 session.view.configure(bg=t.page if t.dark else t.panel, fg=t.ink, insertbackground=t.ink,
                                        selectbackground=t.tint, selectforeground=t.accent)
 
@@ -317,6 +326,8 @@ class Harbor:
         self.refresh_home()
         for terminal in self.sessions.values():
             terminal.translate_status()
+            if terminal.dashboard.popup:
+                terminal.dashboard.popup.refresh()
         for window in self.root.winfo_children():
             if hasattr(window, "file_browser"):
                 window.file_browser.translate()
@@ -456,11 +467,184 @@ class Harbor:
         self.home_primary.configure(text=tr("SSH 연결") if host else tr("호스트 추가"))
         self.home_secondary.configure(text=tr("SFTP 열기") if host else tr("접속 정보 가져오기"))
 
+    def protection_settings(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title(tr("자동 잠금 및 클립보드"))
+        dialog.transient(self.root)
+        dialog.grab_set()
+        panel = ttk.Frame(dialog, padding=18)
+        panel.pack(fill="both", expand=True)
+        ttk.Label(panel, text=protection.instructions()).grid(columnspan=2, pady=8)
+        controls = []
+        for i, (caption, options) in enumerate(((tr("미사용 잠금 (분)"), protection.IDLE),
+                                                (tr("클립보드 삭제 (초)"), protection.CLIP))):
+            ttk.Label(panel, text=caption).grid(row=i+1, column=0, sticky="w")
+            control = ttk.Combobox(panel, values=options, state="readonly", width=8)
+            control.set(self.policy.settings()[i])
+            control.grid(row=i+1, column=1, pady=5)
+            controls.append(control)
+        def save():
+            minutes, seconds = (int(c.get()) for c in controls)
+            try:
+                self.policy.configure(minutes, seconds)
+            except OSError as exc:
+                self.error(str(exc))
+                return
+            dialog.destroy()
+            if minutes and not self.vault.cipher:
+                self.password()
+        ttk.Button(panel, text=tr("확인"), command=save).grid(columnspan=2, pady=8)
+
+    def trusted_servers(self):
+        title = tr("서버 신뢰 관리")
+        try:
+            rows = protection.trusted()
+        except OSError as exc:
+            self.error(str(exc))
+            return
+        if not rows:
+            messagebox.showinfo(title, tr("등록된 서버 키가 없습니다."), parent=self.root)
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title(title)
+        dialog.transient(self.root)
+        dialog.grab_set()
+        items = tk.Listbox(dialog, width=105, height=10, exportselection=False)
+        items.pack(fill="both", expand=True, padx=12, pady=12)
+        scroll = ttk.Scrollbar(dialog, orient="horizontal", command=items.xview)
+        scroll.pack(fill="x")
+        items.configure(xscrollcommand=scroll.set)
+        for name, _ in rows:
+            items.insert("end", name)
+        def remove():
+            if items.curselection():
+                name, line = rows[items.curselection()[0]]
+                if messagebox.askyesno(title, protection.revoke_text(name), parent=dialog):
+                    try:
+                        protection.forget(line)
+                        dialog.destroy()
+                    except OSError as exc:
+                        self.error(str(exc))
+        ttk.Button(dialog, text=tr("신뢰 해제"), command=remove).pack(pady=8)
+
+    def clipboard_guard(self, clear=False):
+        if os.name != "nt":
+            return
+        user = ctypes.windll.user32
+        number = user.GetClipboardSequenceNumber()
+        if self.clip_number != number:
+            self.clip_number = number
+            self.policy.expiry = None
+            pid = ctypes.c_ulong()
+            user.GetClipboardOwner.restype = ctypes.c_void_p
+            owner = user.GetClipboardOwner()
+            if owner:
+                user.GetWindowThreadProcessId(ctypes.c_void_p(owner), ctypes.byref(pid))
+                if pid.value == os.getpid():
+                    self.policy.copied()
+        if self.policy.expiry and (clear or self.policy.expired()) and user.OpenClipboard(None):
+            try:
+                if user.GetClipboardSequenceNumber() == number and user.EmptyClipboard():
+                    self.policy.expiry = None
+            finally:
+                user.CloseClipboard()
+
+    def protection_tick(self):
+        self.clipboard_guard(self.policy.locked)
+        if self.policy.due():
+            self.screen_lock()
+        self.root.after(500, self.protection_tick)
+
+    def cover_new(self, event):
+        win = event.widget
+        if self.policy.locked and isinstance(win, tk.Toplevel):
+            self.hidden.setdefault(win, win.state())
+            win.withdraw()
+
+    def screen_lock(self):
+        if self.policy.locked:
+            return
+        if not self.vault.cipher:
+            self.password()
+            if not self.vault.cipher:
+                return
+        self.clipboard_guard(True)
+        self.hidden = {}
+        self.previous_grab = self.root.grab_current()
+        def hide(window):
+            for child in window.winfo_children():
+                hide(child)
+            if isinstance(window, tk.Toplevel) and window.state() != "withdrawn":
+                self.hidden[window] = window.state()
+                window.withdraw()
+        self.previous_focus = self.root.focus_get()
+        if self.previous_grab:
+            self.previous_grab.grab_release()
+        hide(self.root)
+        self.header.pack_forget()
+        self.workspace.pack_forget()
+        self.show_lock_card()
+
+    def show_lock_card(self, initial=False):
+        self.policy.locked = True
+        t = self.theme
+        guard = self.guard = ttk.Frame(self.root)
+        guard.pack(fill="both", expand=True)
+        card = tk.Frame(guard, bg=t.panel, padx=30, pady=28, highlightbackground=t.line,
+                        highlightthickness=1)
+        card.place(relx=0.5, rely=0.5, anchor="center")
+        def caption(value, size, color, bold=False):
+            label = tk.Label(card, text=value, bg=t.panel, fg=color, anchor="w",
+                             font=("Malgun Gothic", size, "bold" if bold else "normal"))
+            label.pack(fill="x")
+            return label
+        caption("HARBOR / SSH", 10, t.accent, True)
+        caption(tr("작업공간 잠금 해제"), 17, t.ink, True).pack_configure(pady=(6,20))
+        caption(tr("앱 비밀번호"), 10, t.muted)
+        entry = ttk.Entry(card, show="●", width=35)
+        entry.pack(fill="x", pady=(6,14))
+        def unlock(event=None):
+            try:
+                if initial:
+                    self.vault.read(entry.get())
+                elif not self.vault.verify(entry.get()):
+                    raise InvalidToken
+            except (InvalidToken, OSError, ValueError) as exc:
+                entry.delete(0, "end")
+                error.configure(text=tr("비밀번호가 일치하지 않습니다.") if isinstance(exc, InvalidToken) else str(exc))
+                entry.focus_set()
+                return
+            entry.delete(0, "end")
+            self.policy.touch()
+            self.policy.locked = False
+            guard.destroy()
+            self.guard = None
+            if initial:
+                return
+            self.header.pack(fill="x")
+            self.workspace.pack(fill="both", expand=True)
+            for window, state in reversed(list(self.hidden.items())):
+                if window.winfo_exists():
+                    window.state(state)
+            self.hidden.clear()
+            if self.previous_grab and self.previous_grab.winfo_exists():
+                self.previous_grab.grab_set()
+            if self.previous_focus and self.previous_focus.winfo_exists():
+                self.root.after_idle(self.previous_focus.focus_set)
+        ttk.Button(card, text=tr("잠금 해제"), style="Primary.TButton", command=unlock).pack(fill="x")
+        error = caption("", 10, t.muted)
+        error.configure(wraplength=320)
+        entry.bind("<Return>", unlock)
+        self.root.after_idle(entry.focus_set)
+
     def build_app_menu(self, parent):
         trigger = ttk.Menubutton(parent, text="HARBOR / SSH")
         menu = self.app_menu = self.register_menu(CaptionMenu(trigger, tearoff=False))
         menu.add_command(label=i18n.title(), command=self.choose_language)
         menu.add_command(label=tr("테마 선택"), command=self.choose_theme)
+        menu.add_command(label=tr("자동 잠금 및 클립보드"), command=self.protection_settings)
+        menu.add_command(label=tr("서버 신뢰 관리"), command=self.trusted_servers)
+        menu.add_command(label=tr("잠금"), command=self.screen_lock)
         menu.add_command(label=profiles.export_text(), command=self.export_profiles)
         menu.add_command(label=profiles.import_text(), command=self.import_profiles)
         menu.add_separator()
@@ -540,7 +724,9 @@ class Harbor:
         self.task(lambda: windows_update.install(update), finish, lambda error: finish(None, error))
 
     def poll(self):
-        while not self.events.empty():
+        for _ in range(128):
+            if self.policy.locked or self.events.empty():
+                break
             self.events.get_nowait()()
         self.root.after(50, self.poll)
 
@@ -853,16 +1039,18 @@ class Harbor:
             current = simpledialog.askstring(tr("앱 비밀번호"), tr("현재 비밀번호"), show="*", parent=self.root)
             if current is None:
                 return
-            try:
-                self.vault.read(current)
-            except InvalidToken:
+            if not self.vault.verify(current):
                 self.error(tr("비밀번호가 일치하지 않습니다."))
                 return
-        first = simpledialog.askstring(tr("앱 비밀번호"), tr("새 비밀번호 (8자 이상)"), show="*", parent=self.root)
+        title = tr("앱 비밀번호 변경 · 두 새 항목을 비우면 해제") if self.vault.cipher else tr("앱 비밀번호")
+        first = simpledialog.askstring(title, tr("새 비밀번호 (8자 이상)"), show="*", parent=self.root)
         if first is None:
             return
         second = simpledialog.askstring(tr("앱 비밀번호"), tr("새 비밀번호 확인"), show="*", parent=self.root)
-        if first != second or len(first) < 8:
+        if first == second == "" and self.vault.cipher:
+            if not messagebox.askyesno(tr("앱 비밀번호 해제"), tr("저장된 호스트와 스니펫의 암호화를 해제합니다."), parent=self.root):
+                return
+        elif first != second or len(first) < 8:
             self.error(tr("비밀번호를 확인하세요."))
             return
         try:
@@ -871,6 +1059,9 @@ class Harbor:
             self.error(str(error))
 
     def secret(self, host):
+        if not protection.check_key(host, lambda title, msg: messagebox.askyesno(title, msg, parent=self.root),
+                                    self.error):
+            return None
         if host["auth"] == "key" and not Path(host["key"]).is_file():
             self.error(tr("호스트 편집에서 개인 키를 선택하세요."))
             return None
@@ -930,9 +1121,75 @@ class Harbor:
                 FileWindow(self, host, secret, transport)
 
     def close(self):
+        if self.policy.locked and (self.sessions or any(hasattr(w, "file_browser") for w in self.hidden)):
+            if not messagebox.askyesno(
+                    tr("Harbor SSH 종료"), tr("연결을 종료하고 앱을 닫을까요? 저장하지 않은 변경 사항은 사라집니다."),
+                    parent=self.root, default=messagebox.NO):
+                return
+        self.clipboard_guard(True)
         for terminal in list(self.sessions.values()):
             terminal.close()
         self.root.destroy()
+
+
+class DashboardWindow:
+    def __init__(self, session):
+        self.app, self.data = session.app, session.dashboard
+        self.data.popup = self
+        self.window = tk.Toplevel(self.app.root)
+        win = self.window
+        win.geometry(f"{min(1120, win.winfo_screenwidth()-60)}x{min(952,win.winfo_screenheight()-110)}")
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        win.bind("<Escape>", lambda _: self.close())
+        header = ttk.Frame(win, padding=10)
+        header.pack(fill="x")
+        self.heading = ttk.Label(header, font=("Malgun Gothic", 12, "bold"))
+        self.heading.pack(side="left", expand=True, anchor="w")
+        self.buttons = []
+        for name, action in self.data.controls():
+            btn = ttk.Button(header, text=name, command=lambda a=action: self.data.select(a))
+            btn.pack(side="left", padx=3)
+            self.buttons.append(btn)
+        self.canvas = tk.Canvas(win, highlightthickness=0)
+        for axis, side, fill in (("x","bottom","x"), ("y","right","y")):
+            scroll = ttk.Scrollbar(win, orient="horizontal" if axis=="x" else "vertical",
+                                   command=getattr(self.canvas, axis+"view"))
+            scroll.pack(side=side, fill=fill)
+            self.canvas.configure(**{axis+"scrollcommand": scroll.set})
+        self.canvas.pack(fill="both", expand=True)
+        self.canvas.bind("<Configure>", self.refresh)
+        win.bind("<MouseWheel>", lambda e: self.canvas.yview_scroll(-int(e.delta/120), "units"))
+        self.refresh()
+
+    def close(self):
+        self.data.popup = self.data.frozen = None
+        self.window.destroy()
+
+    def refresh(self, event=None):
+        self.heading.configure(text=dashboard.title())
+        self.window.title(f"{dashboard.title()} · {self.data.host}")
+        for btn, (name, action) in zip(self.buttons, self.data.controls()):
+            btn.configure(text=name, style="Primary.TButton" if action==self.data.span else "TButton")
+        width = max(940, self.canvas.winfo_width())
+        self.canvas.configure(bg=self.app.theme.page, scrollregion=(0,0,width,862))
+        self.canvas.delete("all")
+        self.data.draw(self, self.app.theme, width)
+
+    def text(self, x, y, value, size, color, bold=False, right=False):
+        self.canvas.create_text(x,y,text=value,fill=color,anchor="e" if right else "w",
+                                font=("Malgun Gothic",-size,"bold" if bold else "normal"))
+
+    def rect(self, x, y, w, h, color, r=0):
+        if not r:
+            self.canvas.create_rectangle(x,y,x+w,y+h,fill=color,outline="")
+            return
+        r = min(r,w/2,h/2)
+        self.canvas.create_polygon(x+r,y,x+w-r,y,x+w,y,x+w,y+r,x+w,y+h-r,x+w,y+h,
+                                   x+w-r,y+h,x+r,y+h,x,y+h,x,y+h-r,x,y+r,x,y,
+                                   smooth=True,fill=color,outline="")
+
+    def line(self, points, color, width):
+        self.canvas.create_line(*points,fill=color,width=width)
 
 
 class Terminal:
@@ -958,7 +1215,8 @@ class Terminal:
         self.status = ttk.Label(summary)
         self.translate_status()
         self.status.pack(anchor="w")
-        self.usage = ttk.Label(summary, text=server_usage.EMPTY)
+        self.dashboard = dashboard.Dashboard(self.host_name)
+        self.usage = ttk.Button(summary, text=server_usage.EMPTY, command=self.open_dashboard, cursor="hand2")
         self.usage.pack(anchor="w")
         caption_button(toolbar, text=tr("명령어 기록"), command=self.history).pack(side="left")
         caption_button(toolbar, text=tr("검색"), command=self.search).pack(side="left")
@@ -1067,9 +1325,11 @@ class Terminal:
         self.status_detail = None
         self.translate_status()
         self.app.root.after_idle(self.focus_if_selected)
+        transport = self.transport
         self.monitor = server_usage.start(
-            lambda: server_usage.via_transport(self.transport),
-            lambda text: self.app.events.put(lambda: self.show_usage(text)))
+            lambda: server_usage.via_transport(transport, bool(self.dashboard.popup)),
+            lambda text, sample: self.app.events.put(lambda: self.show_usage(text, sample, transport)),
+            detailed=True)
 
         def receive():
             try:
@@ -1116,6 +1376,7 @@ class Terminal:
                 self.transport.close()
 
     def key(self, event):
+        self.app.policy.touch()
         self.send(self.SPECIAL.get(event.keysym, event.char))
         return "break"
 
@@ -1164,6 +1425,7 @@ class Terminal:
         return "break"
 
     def paste(self, _=None):
+        self.app.policy.touch()
         if self.channel:
             try:
                 text = self.view.clipboard_get()
@@ -1181,11 +1443,20 @@ class Terminal:
         detail = i18n.current(self.status_detail)
         self.status.configure(text=f"{self.host_name} · {detail}" if detail else self.host_name)
 
-    def show_usage(self, text):
-        if self.monitor and not self.closed.is_set():
+    def open_dashboard(self):
+        if self.dashboard.popup:
+            self.dashboard.popup.window.deiconify()
+            self.dashboard.popup.window.lift()
+        else:
+            DashboardWindow(self)
+
+    def show_usage(self, text, sample, transport):
+        if self.monitor and not self.closed.is_set() and transport is self.transport:
             self.usage.configure(text=text)
+            self.dashboard.update(sample)
 
     def stop_monitor(self):
+        self.dashboard.stop()
         if self.monitor:
             self.monitor.set()
             self.monitor = None

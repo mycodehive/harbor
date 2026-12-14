@@ -69,3 +69,6 @@ notebook > header tab:checked { color: @accent; font-weight: bold; }
 .home button { padding: 9px 20px; }
 scrollbar, scrollbar trough { background: @page; }
 scrollbar slider { background: @muted; border: none; }
+
+button.usage-link { padding: 3px 6px; min-height: 18px; color: @accent; }
+button.usage-link:hover { background: @tint; }

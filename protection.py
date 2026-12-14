@@ -15,7 +15,14 @@ def windows_access(path, repair=False, directory=False):
     user = sec.GetTokenInformation(token, sec.TokenUser)[0]
     flags = sec.DACL_SECURITY_INFORMATION
     desc = sec.GetFileSecurity(str(path), flags | sec.OWNER_SECURITY_INFORMATION)
-    if desc.GetSecurityDescriptorOwner() != user:
+    # Elevated Windows processes can create files owned by their default
+    # Administrators group. Still grant access only to the actual user SID.
+    owner = sec.ConvertSidToStringSid(desc.GetSecurityDescriptorOwner())
+    user_sid = sec.ConvertSidToStringSid(user)
+    if owner != user_sid and not (
+        owner == "S-1-5-32-544" and
+        owner == sec.ConvertSidToStringSid(sec.GetTokenInformation(token, sec.TokenOwner))
+    ):
         raise PermissionError(str(path))
     if repair:
         acl = sec.ACL()
@@ -28,7 +35,7 @@ def windows_access(path, repair=False, directory=False):
         return False
     for index in range(acl.GetAceCount()):
         ace = acl.GetAce(index)
-        if ace[0][0] != sec.ACCESS_ALLOWED_ACE_TYPE or ace[-1] != user:
+        if ace[0][0] != sec.ACCESS_ALLOWED_ACE_TYPE or sec.ConvertSidToStringSid(ace[-1]) != user_sid:
             return False
     return True
 

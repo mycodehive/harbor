@@ -177,7 +177,6 @@ MESSAGES = {
     '호스트 편집에서 개인 키를 선택하세요.': ('Select a private key in Edit host.', 'ホストの編集で秘密鍵を選択してください。'),
     'SSH 인증 시작 실패': ('Could not start SSH authentication', 'SSH 認証を開始できません'),
     '연결 닫기': ('Close connection', '接続を閉じる'),
-    '작업공간 잠금': ('Lock workspace', 'ワークスペースをロック'),
     '현재 비밀번호': ('Current password', '現在のパスワード'),
     '새 앱 비밀번호': ('New app password', '新しいアプリのパスワード'),
     '새 앱 비밀번호 확인': ('Confirm new app password', '新しいアプリのパスワードを確認'),

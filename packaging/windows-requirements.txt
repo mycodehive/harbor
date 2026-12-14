@@ -1,4 +1,4 @@
-cryptography>=45,<50
+cryptography>=51.0.1,<52
 keyring>=25,<26
 paramiko>=3.5,<5
 Pillow>=11,<13

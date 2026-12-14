@@ -19,6 +19,7 @@ import protection
 import themes
 import server_usage
 import dashboard
+import command_history as history
 from gi.repository import GObject
 from batch_commands import shell_prompt_note, terminal_input
 from snippets import snippet_input
@@ -134,6 +135,7 @@ class TerminalSession:
     def __init__(self, window, host, vault, show_files=None, password=None):
         self.window, self.pid, self.closed = window, None, False
         self.vault = vault
+        self.log = history.History(vault, host)
         self.host = host
         self.host_name = host.get("name") or host.get("address", "SSH")
         self.prompt = None
@@ -181,6 +183,7 @@ class TerminalSession:
         self.apply_theme(app.theme if isinstance(app, Harbor) else themes.current())
         self.terminal.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
         self.terminal.connect("key-press-event", self.terminal_key)
+        self.terminal.connect("contents-changed", self.read_command)
         self.terminal.connect("key-release-event", self.release_control)
         self.terminal.connect("focus-out-event", self.release_control)
         self.terminal.connect("scroll-event", self.terminal_scroll)
@@ -359,6 +362,9 @@ class TerminalSession:
         return GLib.SOURCE_REMOVE
 
     def stop_monitor(self):
+        self.log.pending.clear()
+        if self.log.window:
+            self.log.window.destroy()
         self.dashboard.stop()
         if self.monitor:
             self.monitor.set()
@@ -477,6 +483,8 @@ class TerminalSession:
         return True
 
     def terminal_key(self, widget, event):
+        if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and self.can_run_command():
+            self.log.watch(widget.get_cursor_position()[1])
         if event.state & Gdk.ModifierType.CONTROL_MASK and event.keyval == Gdk.KEY_k:
             return self.window.get_application().quick_key(widget, event)
         if event.keyval == Gdk.KEY_Control_L:
@@ -489,15 +497,134 @@ class TerminalSession:
             if key == Gdk.KEY_v:
                 self.paste()
                 return True
+            if key == Gdk.KEY_h:
+                self.history()
+                return True
             if key == Gdk.KEY_f:
                 self.search()
                 return True
         return False
 
+    def read_command(self, terminal):
+        if not self.log.pending:
+            return
+        current = terminal.get_cursor_position()[1]
+        while self.log.pending:
+            row = self.log.pending[0][0]
+            if current == row:
+                break
+            if current < row:
+                self.log.pending.clear()
+                break
+            end = terminal.get_column_count()-1
+            if hasattr(terminal, "get_text_range_format"):
+                result = terminal.get_text_range_format(Vte.Format.TEXT, row, 0, row, end)
+            else:
+                result = terminal.get_text_range(row, 0, row, end, None, None)
+            self.log.finish((result if isinstance(result, str) else result[0]) or "")
+
     def history(self):
-        if self.can_run_command():
-            self.terminal.grab_focus()
-            self.terminal.feed_child(b"\x12")
+        log = self.log
+        if log.window:
+            log.window.present()
+            return
+        app = self.window.get_application()
+        win = log.window = Gtk.Window(title=f'{tr("명령어 기록")} · {self.host_name}',
+                                      transient_for=self.window, destroy_with_parent=True)
+        win.set_default_size(820, 490)
+        win.connect("destroy", lambda *_: setattr(log, "window", None))
+        body = margins(box(True, 12), 16)
+        win.add(body)
+        top = box()
+        body.pack_start(top, False, False, 0)
+        query = Gtk.SearchEntry(placeholder_text=tr("명령어 검색"))
+        top.pack_start(query, True, True, 0)
+        stars = Gtk.ToggleButton(label="★ " + tr("즐겨찾기"))
+        top.pack_start(stars, False, False, 0)
+        top.pack_start(label(tr("보관 기간"), "muted"), False, False, 0)
+        period = Gtk.ComboBoxText()
+        for title in history.choices():
+            period.append_text(title)
+        period.set_active(history.DAYS.index(log.days))
+        top.pack_start(period, False, False, 0)
+        model = Gtk.ListStore(str, str, str)
+        table = Gtk.TreeView(model=model, enable_search=False)
+        for i, title in enumerate(("★", tr("명령"), tr("실행 시각"))):
+            renderer = Gtk.CellRendererText(ypad=8)
+            if i == 1:
+                renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
+                renderer.set_property("family", "Monospace")
+            col = Gtk.TreeViewColumn(title, renderer, text=i)
+            col.set_expand(i == 1)
+            table.append_column(col)
+        body.pack_start(scroll(table), True, True, 0)
+        preview = Gtk.Entry(editable=False)
+        body.pack_start(preview, False, False, 0)
+        def selected(selection):
+            _, row = selection.get_selected()
+            preview.set_text(model[row][1] if row else "")
+        table.get_selection().connect("changed", selected)
+        status = label("", "muted")
+        body.pack_start(status, False, False, 0)
+        actions = box()
+        body.pack_start(actions, False, False, 0)
+        def refresh(*_):
+            if period.get_active() != history.DAYS.index(log.days):
+                period.set_active(history.DAYS.index(log.days))
+            rows = log.rows(query.get_text(), stars.get_active())
+            previous = preview.get_text()
+            model.clear()
+            for cmd, when, star in rows:
+                model.append(["★" if star else "☆", cmd, when])
+            if rows:
+                index = next((i for i,r in enumerate(rows) if r[0] == previous), 0)
+                table.get_selection().select_path(Gtk.TreePath.new_from_indices([index]))
+            status.set_text(log.error or (tr("더블클릭으로 입력 · 실행은 Enter") if rows else tr("표시할 명령어가 없습니다.")))
+        def act(index):
+            _, it = table.get_selection().get_selected()
+            cmd = model[it][1] if it else ""
+            if not cmd and index < 5:
+                return
+            try:
+                if index == 1:
+                    app.clip.set_text(cmd, -1)
+                    app.policy.copied()
+                    return
+                if index == 2:
+                    if self.can_run_command() and history.allowed(cmd):
+                        win.destroy()
+                        app.tabs.set_current_page(app.tabs.page_num(self.page))
+                        self.terminal.feed_child(cmd.encode())
+                        self.window.present()
+                        self.terminal.grab_focus()
+                    return
+                if index == 3:
+                    app.edit_snippet(preset=cmd)
+                    return
+                days = history.DAYS[period.get_active()]
+                if index == 6 and days == log.days:
+                    return
+                if index == 5 or (index == 6 and days == -1):
+                    if not notice(win, tr("명령어 기록"), tr("이 호스트의 Harbor 기록을 모두 삭제할까요?"), True):
+                        period.set_active(history.DAYS.index(log.days))
+                        return
+                log.change({0:"star",4:"delete",5:"clear",6:"settings"}[index], cmd, days)
+            except (OSError, ValueError) as exc:
+                period.set_active(history.DAYS.index(log.days))
+                notice(win, tr("명령어 기록"), exc)
+        for i, caption in enumerate(history.captions()):
+            actions.pack_start(button(caption, lambda n=i: act(n), "primary" if i==2 else None), True, True, 0)
+        log.refresh = refresh
+        win.connect("destroy", lambda *_: setattr(log, "refresh", None))
+        period.connect("changed", lambda *_: act(6))
+        stars.connect("toggled", refresh)
+        query.connect("changed", refresh)
+        query.connect("activate", lambda *_: act(2))
+        table.connect("row-activated", lambda *_: act(2))
+        win.connect("key-press-event", lambda _, e: (win.destroy() or True) if e.keyval == Gdk.KEY_Escape else False)
+        refresh()
+        win.show_all()
+        query.grab_focus()
 
     def search(self):
         result = fields(self.window, tr("터미널 검색"), [(tr("검색어"), "", "text")])
@@ -655,6 +782,17 @@ class Harbor(Gtk.Application):
             Gio.AppInfo.launch_default_for_uri(path.as_uri(), None)
         except GLib.Error as error:
             notice(self.window, tr("패키지 설치 창을 열 수 없습니다"), f"{error.message}\n\n{path}")
+
+    def privacy(self):
+        dialog = Gtk.Dialog(title=tr("개인정보 처리방침"), transient_for=self.window, modal=True)
+        dialog.set_default_size(680, 540)
+        dialog.add_button(tr("닫기"), Gtk.ResponseType.CLOSE)
+        view = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        view.get_buffer().set_text(i18n.privacy_text())
+        dialog.get_content_area().pack_start(scroll(margins(view, 18)), True, True, 0)
+        dialog.show_all()
+        dialog.run()
+        dialog.destroy()
 
     def open_project_link(self, url):
         try:
@@ -933,6 +1071,7 @@ class Harbor(Gtk.Application):
             (None, None, None),
             (tr("업데이트 확인"), "view-refresh-symbolic", lambda: self.check_updates(manual=True)),
             (tr("업데이트 설치"), "folder-download-symbolic", self.install_update),
+            (tr("개인정보 처리방침"), "dialog-information-symbolic", self.privacy),
             (tr("GitHub 저장소 열기"), "web-browser-symbolic", lambda: self.open_project_link(updater.REPOSITORY)),
             (tr("릴리스 보기"), "document-open-recent-symbolic", lambda: self.open_project_link(updater.RELEASES)),
             (tr("Harbor SSH 정보"), "help-about-symbolic", lambda: notice(self.window, "Harbor SSH", tr("버전 v{0}", VERSION))),
@@ -1432,8 +1571,8 @@ class Harbor(Gtk.Application):
         notice(self.window, tr("비밀번호를 불러올 수 없습니다"), message + tr("\n이번 접속에서는 직접 입력하세요."))
         return None
 
-    def edit_snippet(self, original=None):
-        item = original or {}
+    def edit_snippet(self, original=None, preset=""):
+        item = original or {"command": preset}
         name, command = item.get("name", ""), item.get("command", "")
         while True:
             result = fields(self.window, tr("명령 스니펫"), [(tr("이름"), name, "text"), (tr("명령"), command, "multiline")])
@@ -1509,6 +1648,7 @@ class Harbor(Gtk.Application):
             notice(self.window, tr("공통 명령 실행"), tr("대상 SSH 연결이 종료되었습니다."))
             return
         for terminal in targets:
+            terminal.log.record(command)
             if command == "clear":
                 terminal.clear_display()
             else:

@@ -50,6 +50,12 @@ def title():
     return "Language" if LANGUAGE == "en" else tr("언어") + " / Language"
 
 
+def privacy_text():
+    from pathlib import Path
+    suffix = "" if LANGUAGE == "en" else "." + LANGUAGE
+    return Path(__file__).with_name("PRIVACY" + suffix + ".md").read_text(encoding="utf-8")
+
+
 def manual_url():
     path = "README.md" if LANGUAGE == "en" else f"manual/README.{LANGUAGE}.md"
     return "https://github.com/mycodehive/harbor/blob/main/" + path

@@ -343,4 +343,27 @@ MESSAGES.update({
     '파일 시스템': ('Filesystems', 'ファイルシステム'),
 })
 
+MESSAGES.update({
+    '업데이트 서명을 확인할 수 없어 설치를 차단했습니다.': ('Installation blocked. The update signature could not be verified.', '更新の署名を確認できないため、インストールを停止しました。'),
+    '개인정보 처리방침': ('Privacy policy', 'プライバシーポリシー'),
+})
+
+MESSAGES.update({
+    '기록 끄기': ('Off', '記録しない'),
+    '메모리만': ('Memory only', 'メモリのみ'),
+    '암호화 · {0}일': ('Encrypted · {0} days', '暗号化 · {0}日'),
+    '암호화 보관은 앱 비밀번호 설정 후 사용할 수 있습니다.': ('Set an app password to retain encrypted history.', '暗号化して保存するにはアプリのパスワードを設定してください。'),
+    '터미널 입력': ('Insert', '端末に入力'),
+    '스니펫 등록': ('Save snippet', 'スニペットに登録'),
+    '전체 삭제': ('Clear all', 'すべて削除'),
+    '명령어 검색': ('Search commands', 'コマンドを検索'),
+    '실행 시각': ('Run time', '実行日時'),
+    '보관 기간': ('Retention', '保存期間'),
+    '이 호스트의 Harbor 기록을 모두 삭제할까요?': ('Delete all Harbor history for this host?', 'このホストの Harbor 履歴をすべて削除しますか？'),
+    '표시할 명령어가 없습니다.': ('No commands to display.', '表示するコマンドはありません。'),
+    '더블클릭으로 입력 · 실행은 Enter': ('Double-click to insert · Press Enter in the terminal to run', 'ダブルクリックで入力 · 端末で Enter を押して実行'),
+})
+
+MESSAGES["저장된 호스트만 암호화 보관을 사용할 수 있습니다."] = ("Encrypted retention requires a saved host.", "暗号化して保存するにはホストの登録が必要です。")
+
 MESSAGES["매뉴얼"] = ("Manual", "マニュアル")

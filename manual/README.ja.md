@@ -8,7 +8,7 @@ Harbor SSH は Linux Mint と Windows で使える SSH・SFTP クライアント
 
 ![Atlas Web を選択したホーム画面](images/ja/home.png)
 
-> 開発版 v0.1.11 の操作ガイドです。旧バージョンでは一部の機能を利用できません。Linux Mint の画面を使用し、ホスト、計測値、更新通知は例です。Windows では配置が異なる場合があります。
+> v0.1.11 の操作ガイドです。旧バージョンでは一部の機能を利用できません。Linux Mint の画面を使用し、ホスト、計測値、更新通知は例です。Windows では配置が異なる場合があります。
 
 <a id="guide-1"></a>
 

@@ -8,7 +8,7 @@ Harbor SSH는 Linux Mint와 Windows에서 여러 서버의 SSH 터미널, SFTP �
 
 ![Atlas Web을 선택한 홈 화면](images/ko/home.png)
 
-> v0.1.11 개발 버전 기준입니다. 이전 버전에서는 일부 기능을 사용할 수 없습니다. Linux Mint 화면에 예시 호스트, 측정값, 업데이트 알림을 사용했습니다. Windows에서는 배치가 다를 수 있습니다.
+> v0.1.11 기준입니다. 이전 버전에서는 일부 기능을 사용할 수 없습니다. Linux Mint 화면에 예시 호스트, 측정값, 업데이트 알림을 사용했습니다. Windows에서는 배치가 다를 수 있습니다.
 
 <a id="guide-1"></a>
 

@@ -7,7 +7,7 @@ python -m pip install -r packaging/windows-requirements.txt
 if ($LASTEXITCODE -ne 0) { throw 'Installing build dependencies failed' }
 python -m unittest discover -s tests -v
 if ($LASTEXITCODE -ne 0) { throw 'Profile and workspace tests failed' }
-python -m PyInstaller --noconfirm --clean --windowed --onedir --collect-submodules winrt --name Harbor-SSH --icon harbor-ssh.png --add-data "VERSION:." --add-data "harbor-ssh.png:." windows_app.py
+python -m PyInstaller --noconfirm --clean --windowed --onedir --collect-submodules winrt --name Harbor-SSH --icon harbor-ssh.png --add-data "VERSION:." --add-data "PRIVACY*.md:." --add-data "harbor-ssh.png:." windows_app.py
 if ($LASTEXITCODE -ne 0) { throw 'Building Harbor SSH failed' }
 $CheckFile = Join-Path (Resolve-Path dist).Path 'windows-smoke.txt'
 Remove-Item $CheckFile -ErrorAction SilentlyContinue

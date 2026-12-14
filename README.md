@@ -8,7 +8,7 @@ Harbor SSH brings SSH terminals, SFTP file transfers and live server monitoring 
 
 ![Home with Atlas Web selected](manual/images/en/home.png)
 
-> Preview guide for v0.1.11. Earlier releases may lack some features. Screenshots use Linux Mint with example hosts, metrics and update prompts. Windows layouts may differ.
+> Guide for v0.1.11. Earlier releases may lack some features. Screenshots use Linux Mint with example hosts, metrics and update prompts. Windows layouts may differ.
 
 <a id="guide-1"></a>
 

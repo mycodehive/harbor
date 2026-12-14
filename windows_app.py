@@ -23,6 +23,7 @@ import updater
 import themes
 import server_usage
 import dashboard
+import command_history as history
 import profiles
 import protection
 import windows_update
@@ -637,6 +638,17 @@ class Harbor:
         entry.bind("<Return>", unlock)
         self.root.after_idle(entry.focus_set)
 
+    def privacy(self):
+        window = tk.Toplevel(self.root)
+        window.title(tr("개인정보 처리방침"))
+        from tkinter.scrolledtext import ScrolledText
+        view = ScrolledText(window, wrap="word", width=74, height=27, padx=16, pady=14,
+                            font=("Malgun Gothic", 10), bg=self.theme.panel, fg=self.theme.ink)
+        view.pack(fill="both", expand=True)
+        view.insert("1.0", i18n.privacy_text())
+        view.configure(state="disabled")
+        window.bind("<Escape>", lambda _: window.destroy())
+
     def build_app_menu(self, parent):
         trigger = ttk.Menubutton(parent, text="HARBOR / SSH")
         menu = self.app_menu = self.register_menu(CaptionMenu(trigger, tearoff=False))
@@ -652,6 +664,7 @@ class Harbor:
         menu.add_command(label=tr("업데이트 확인"), command=lambda: self.check_updates(manual=True))
         menu.add_command(label=tr("업데이트 설치"), state="disabled", command=self.install_update)
         self.install_index = menu.index("end")
+        menu.add_command(label=tr("개인정보 처리방침"), command=self.privacy)
         menu.add_command(label=tr("GitHub 저장소 열기"), command=lambda: webbrowser.open(updater.REPOSITORY))
         menu.add_command(label=tr("릴리스 보기"), command=lambda: webbrowser.open(updater.RELEASES))
         menu.add_command(label=tr("Harbor SSH 정보"), command=lambda: messagebox.showinfo(
@@ -883,7 +896,7 @@ class Harbor:
         self.refresh_snippets()
         return True
 
-    def edit_snippet(self, previous=None):
+    def edit_snippet(self, previous=None, preset=""):
         dialog = tk.Toplevel(self.root)
         dialog.title(tr("명령 스니펫"))
         dialog.transient(self.root)
@@ -895,6 +908,8 @@ class Harbor:
         if previous:
             name.insert(0, previous["name"])
             command.insert("1.0", previous["command"])
+        elif preset:
+            command.insert("1.0", preset)
 
         def save():
             title = name.get().strip()
@@ -1103,6 +1118,7 @@ class Harbor:
             self.error(tr("대상 SSH 연결이 종료되었습니다."))
             return
         for terminal in targets:
+            terminal.log.record(command)
             if command == "clear":
                 terminal.clear_display()
             else:
@@ -1200,6 +1216,7 @@ class Terminal:
 
     def __init__(self, app, host, secret):
         self.app, self.host = app, host
+        self.log = history.History(app.vault, host)
         self.host_name = host.get("name") or host.get("address", "SSH")
         self.transport = self.channel = None
         self.closed = threading.Event()
@@ -1233,6 +1250,7 @@ class Terminal:
         self.view.bind("<Key>", self.key)
         self.view.bind("<Control-k>", app.quick_focus)
         self.view.bind("<Control-Shift-F>", self.search)
+        self.view.bind("<Control-Shift-H>", self.history)
         self.view.bind("<Control-Shift-V>", self.paste)
         self.view.bind("<Control-Shift-C>", self.copy)
         self.view.bind("<MouseWheel>", self.scroll)
@@ -1263,9 +1281,120 @@ class Terminal:
         self.app.task(lambda: open_ssh_transport(self.host, self.secret, self.app.confirm_key, self.publish),
                       self.ready, self.fail)
 
-    def history(self):
-        self.focus_if_selected()
-        self.send("\x12")
+    def feed_output(self, data):
+        while self.log.pending and b"\n" in data:
+            before, _, data = data.partition(b"\n")
+            self.stream.feed(before)
+            self.log.finish(self.screen.display[self.screen.cursor.y])
+            self.stream.feed(b"\n")
+        if data:
+            self.stream.feed(data)
+
+    def history(self, event=None):
+        log = self.log
+        if log.window:
+            log.window.deiconify()
+            log.window.lift()
+            return "break"
+        app = self.app
+        win = log.window = tk.Toplevel(app.root)
+        win.title(f'{tr("명령어 기록")} · {self.host_name}')
+        win.transient(app.root)
+        win.geometry("870x500")
+        win.bind("<Destroy>", lambda e: setattr(log, "window", None) if e.widget == win else None)
+        win.bind("<Escape>", lambda _: win.destroy())
+        body = ttk.Frame(win, padding=14)
+        body.pack(fill="both", expand=True)
+        top = ttk.Frame(body)
+        top.pack(fill="x", pady=(0,12))
+        caption_label(top, text=tr("명령어 검색")).pack(side="left")
+        query = tk.StringVar(win)
+        search = ttk.Entry(top, textvariable=query)
+        search.pack(side="left", fill="x", expand=True, padx=8)
+        stars = tk.BooleanVar(win)
+        ttk.Checkbutton(top, text="★ "+tr("즐겨찾기"), variable=stars).pack(side="left")
+        caption_label(top, text=tr("보관 기간")).pack(side="left", padx=8)
+        period = ttk.Combobox(top, values=history.choices(), state="readonly", width=19)
+        period.current(history.DAYS.index(log.days))
+        period.pack(side="left")
+        area = ttk.Frame(body)
+        area.pack(fill="both", expand=True)
+        table = ttk.Treeview(area, columns=("star","cmd","time"), show="headings", selectmode="browse")
+        for key, title, width in (("star","★",42),("cmd",tr("명령"),430),("time",tr("실행 시각"),175)):
+            table.heading(key, text=title, anchor="w")
+            table.column(key, width=width, stretch=key=="cmd")
+        scroll = ttk.Scrollbar(area, command=table.yview)
+        scroll.pack(side="right", fill="y")
+        table.configure(yscrollcommand=scroll.set)
+        table.pack(fill="both", expand=True)
+        preview = tk.StringVar(win)
+        ttk.Entry(body, textvariable=preview, state="readonly").pack(fill="x", pady=(8,0))
+        status = ttk.Label(body)
+        status.pack(fill="x", pady=10)
+        actions = ttk.Frame(body)
+        actions.pack(fill="x")
+        rows = []
+        def selected(_):
+            choice = table.selection()
+            preview.set(rows[int(choice[0])][0] if choice else "")
+        table.bind("<<TreeviewSelect>>", selected)
+        def refresh(*_):
+            period.current(history.DAYS.index(log.days))
+            previous = preview.get()
+            rows[:] = log.rows(query.get(), stars.get())
+            table.delete(*table.get_children())
+            for n,(cmd,when,star) in enumerate(rows):
+                table.insert("", "end", iid=str(n), values=("★" if star else "☆",cmd,when))
+            if rows:
+                index = next((str(i) for i,r in enumerate(rows) if r[0] == previous), "0")
+                table.selection_set(index)
+                table.focus(index)
+            selected(None)
+            status.configure(text=log.error or (tr("더블클릭으로 입력 · 실행은 Enter") if rows else tr("표시할 명령어가 없습니다.")))
+        def act(index):
+            selected = table.selection()
+            cmd = rows[int(selected[0])][0] if selected else ""
+            if not cmd and index < 5:
+                return
+            try:
+                if index == 1:
+                    app.root.clipboard_clear()
+                    app.root.clipboard_append(cmd)
+                    app.clipboard_guard()
+                    return
+                if index == 2:
+                    if self.can_run_command() and history.allowed(cmd):
+                        win.destroy()
+                        app.tabs.select(self.page)
+                        self.send(cmd)
+                        app.root.after_idle(self.focus_if_selected)
+                    return
+                if index == 3:
+                    app.edit_snippet(preset=cmd)
+                    return
+                days = history.DAYS[period.current()]
+                if index == 5 or (index == 6 and days == -1):
+                    if not messagebox.askyesno(tr("명령어 기록"), tr("이 호스트의 Harbor 기록을 모두 삭제할까요?"), parent=win):
+                        period.current(history.DAYS.index(log.days))
+                        return
+                log.change({0:"star",4:"delete",5:"clear",6:"settings"}[index], cmd, days)
+            except (OSError, ValueError) as exc:
+                period.current(history.DAYS.index(log.days))
+                messagebox.showerror(tr("명령어 기록"), str(exc), parent=win)
+        for i, caption in enumerate(history.captions()):
+            caption_button(actions, text=caption, command=lambda n=i: act(n),
+                           style="Primary.TButton" if i==2 else "TButton").pack(side="left", expand=True, fill="x", padx=2)
+        log.refresh = refresh
+        win.bind("<Destroy>", lambda e: setattr(log, "refresh", None) if e.widget == win else None, add="+")
+        period.bind("<<ComboboxSelected>>", lambda _: act(6))
+        query.trace_add("write", refresh)
+        stars.trace_add("write", refresh)
+        search.bind("<Return>", lambda _: act(2))
+        table.bind("<Return>", lambda _: act(2))
+        table.bind("<Double-1>", lambda e: act(2) if table.identify_row(e.y) else None)
+        refresh()
+        search.focus_set()
+        return "break"
 
     def search(self, event=None):
         query = simpledialog.askstring(tr("터미널 검색"), tr("검색어"), parent=self.app.root)
@@ -1335,7 +1464,7 @@ class Terminal:
         def receive():
             try:
                 while not self.closed.is_set() and (data := channel.recv(65536)):
-                    self.app.events.put(lambda data=data: self.stream.feed(data))
+                    self.app.events.put(lambda data=data: self.feed_output(data))
             except (OSError, paramiko.SSHException):
                 pass
             self.app.events.put(lambda: self.disconnected(channel))
@@ -1378,6 +1507,8 @@ class Terminal:
 
     def key(self, event):
         self.app.policy.touch()
+        if event.keysym in ("Return", "KP_Enter") and self.can_run_command():
+            self.log.watch(self.screen.cursor.y)
         self.send(self.SPECIAL.get(event.keysym, event.char))
         return "break"
 
@@ -1457,6 +1588,9 @@ class Terminal:
             self.dashboard.update(sample)
 
     def stop_monitor(self):
+        self.log.pending.clear()
+        if self.log.window:
+            self.log.window.destroy()
         self.dashboard.stop()
         if self.monitor:
             self.monitor.set()

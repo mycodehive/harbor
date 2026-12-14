@@ -46,6 +46,7 @@ class Vault:
                 if not private(path, repair=True, directory=path == DATA):
                     raise PermissionError(str(path))
         KNOWN.touch(mode=0o600, exist_ok=True)
+        self.history = {}
         self.cost = 17
         self.cipher = None
         self.salt = None
@@ -64,16 +65,25 @@ class Vault:
             cipher = derive(password, salt, cost)
             self.data = json.loads(cipher.decrypt(document["encrypted"].encode("ascii")))
             self.cipher, self.salt, self.cost = cipher, salt, cost
+            import command_history
+            self.history = self.data.pop("command_history", {})
+            command_history.prune(self.history)
         else:
             self.data = document["data"]
+            self.history = {k:{"days":-1, "rows":[]} for k in document.get("history_disabled", [])}
 
     def save(self):
-        document = {"data": self.data}
+        import command_history
+        command_history.prune(self.history)
+        hosts = {command_history.host_key(h) for h in self.data.get("hosts", [])}
+        saved = {k:v for k,v in self.history.items() if k in hosts and v["days"] != 0}
+        document = {"data": self.data, "history_disabled": [k for k,v in saved.items() if v["days"] == -1]}
         if self.cipher:
+            payload = dict(self.data, command_history=saved)
             document = {
                 "scrypt_log_n": self.cost,
                 "salt": base64.b64encode(self.salt).decode("ascii"),
-                "encrypted": self.cipher.encrypt(json.dumps(self.data).encode()).decode("ascii"),
+                "encrypted": self.cipher.encrypt(json.dumps(payload).encode()).decode("ascii"),
             }
         atomic_write(VAULT, json.dumps(document, ensure_ascii=False).encode())
 
@@ -97,7 +107,11 @@ class Vault:
             self.cipher, self.salt, self.cost = previous
             raise
 
+        if not password:
+            self.history = {k:v for k,v in self.history.items() if v["days"] == -1}
+
     def lock(self):
+        self.history.clear()
         self.data = self.cipher = self.salt = None
 
     def group_names(self):

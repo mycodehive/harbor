@@ -10,3 +10,9 @@ id_*
 known_hosts
 vault.json
 *.harbor
+
+*.b64
+*.key
+*.p12
+*.pfx
+.env

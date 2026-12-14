@@ -1,21 +1,21 @@
-## Harbor SSH 0.1.9
+## Harbor SSH 0.1.11
 
-[English](https://github.com/mycodehive/harbor/blob/v0.1.9/README.md) · [한국어](https://github.com/mycodehive/harbor/blob/v0.1.9/README.ko.md) · [日本語](https://github.com/mycodehive/harbor/blob/v0.1.9/README.ja.md)
+[English](https://github.com/mycodehive/harbor/blob/v0.1.11/README.md) · [한국어](https://github.com/mycodehive/harbor/blob/v0.1.11/manual/README.ko.md) · [日本語](https://github.com/mycodehive/harbor/blob/v0.1.11/manual/README.ja.md)
 
 ### English
 
-- Click CPU / RAM / DISK to view live charts, network and disk activity, and top processes. Fixed the blank Linux dashboard.
-- Manage private key permissions and trusted host fingerprints. Configure idle locking and clipboard expiry. Unlock in the main window or quit while locked.
-- New or changed app passwords use stronger scrypt settings. Export an encrypted backup before downgrading. Older versions cannot open the new vault format.
+Open **HARBOR / SSH → Manual** for the illustrated guide in your language. Both clients verify signed updates.
+
+Open per-host command history with Ctrl+Shift+H. Search, star, copy, save snippets or insert without executing. Memory-only by default, with optional encrypted retention for saved hosts.
 
 ### 한국어
 
-- CPU / RAM / DISK를 클릭해 실시간 그래프와 네트워크, 디스크 입출력, 상위 프로세스를 확인하세요. Linux에서 대시보드가 검게 보이던 문제를 수정했습니다.
-- 개인 키 권한과 서버 신뢰 지문을 관리하고 자동 잠금과 클립보드 삭제 시간을 설정할 수 있습니다. 메인 창에서 잠금을 해제하거나 잠금 상태에서 종료할 수 있습니다.
-- 앱 비밀번호를 새로 설정하거나 변경하면 강화된 scrypt 설정이 적용됩니다. 이전 버전은 새 저장소를 열 수 없으므로 다운그레이드 전에 접속 정보를 암호화하여 내보내세요.
+**HARBOR / SSH → 매뉴얼**에서 현재 언어의 화면별 사용법을 확인하세요. 두 운영체제 모두 업데이트 전자서명을 검증합니다.
+
+Ctrl+Shift+H로 호스트별 명령어 기록을 열고 검색, 즐겨찾기, 복사, 스니펫 등록 및 실행 전 입력을 사용할 수 있습니다. 기본은 메모리 보관이며 저장된 호스트는 암호화 보관을 선택할 수 있습니다.
 
 ### 日本語
 
-- CPU / RAM / DISK からリアルタイムグラフ、通信量、ディスク入出力、上位プロセスを確認できます。Linux で画面が黒くなる問題を修正しました。
-- 秘密鍵の権限、信頼済みホスト、自動ロック、クリップボード消去を管理できます。メイン画面でのロック解除とロック中の終了に対応しました。
-- パスワードを設定・変更すると強化した scrypt が適用されます。旧版では新しい保管庫を開けないため、ダウングレード前に接続情報を暗号化してエクスポートしてください。
+**HARBOR / SSH → マニュアル** から選択中の言語で画面付きガイドを開けます。両 OS で更新の電子署名を検証します。
+
+Ctrl+Shift+H でホスト別の履歴を開き、検索、お気に入り、コピー、スニペット登録、実行前の入力ができます。既定はメモリのみで、保存済みホストでは暗号化保存を選択できます。

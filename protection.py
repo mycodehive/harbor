@@ -27,7 +27,9 @@ def windows_access(path, repair=False, directory=False):
     if repair:
         acl = sec.ACL()
         acl.AddAccessAllowedAceEx(sec.ACL_REVISION, 3 if directory else 0, rights.FILE_ALL_ACCESS, user)
-        sec.SetNamedSecurityInfo(str(path), sec.SE_FILE_OBJECT, flags | 0x80000000,
+        # pywin32 parses SECURITY_INFORMATION as a signed 32-bit long.
+        protected_dacl = -0x80000000
+        sec.SetNamedSecurityInfo(str(path), sec.SE_FILE_OBJECT, flags | protected_dacl,
                                  None, None, acl, None)
         return windows_access(path)
     acl = desc.GetSecurityDescriptorDacl()
